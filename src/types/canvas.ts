@@ -1,12 +1,45 @@
 export type ThemeName = 'babypink' | 'sketchbook' | 'midnight' | 'pastel';
 
-export type BrushType = 'fountain' | 'highlighter' | 'dotted' | 'pencil' | 'soft';
+export type BrushType =
+  | 'fountain'
+  | 'pencil'
+  | 'denseSketch'
+  | 'soft'
+  | 'oil'
+  | 'highlighter'
+  | 'dotted';
+
+export interface SparkieBrushPreset {
+  id: string;
+  name: string;
+  baseBrush: BrushType;
+  size: number;
+  opacity: number;
+  density: number;
+  hardness: number;
+  textureGrain: number;
+  paintAmount: number;
+  colorStretch: number;
+  subColorMix: number;
+  stabilization: number;
+}
 
 export type EraserMode = 'precise' | 'stroke';
 
 export type LassoMode = 'replace' | 'add' | 'subtract';
 
-export type ToolType = 'select' | 'hand' | 'lasso' | 'note' | 'text' | 'palette' | BrushType | 'eraser';
+export type LiquifyMode = 'push' | 'expand' | 'pinch';
+
+export type ToolType =
+  | 'select'
+  | 'hand'
+  | 'lasso'
+  | 'liquify'
+  | 'note'
+  | 'text'
+  | 'palette'
+  | BrushType
+  | 'eraser';
 
 export type WorkspaceTab = 'folders' | 'canvas' | 'browser';
 
@@ -21,12 +54,26 @@ export interface PixelStampData {
   height: number;
 }
 
+export interface LayerFolder {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  collapsed: boolean;
+  locked?: boolean;
+  parentId?: string | null;
+  order: number;
+}
+
 export interface Layer {
   id: string;
   name: string;
   visible: boolean;
   opacity: number;
   zIndex: number;
+  locked?: boolean;
+  parentId?: string | null;
+  order?: number;
 }
 
 export interface BaseCanvasItem {
@@ -38,6 +85,10 @@ export interface BaseCanvasItem {
   zIndex: number;
   rotation?: number;
   visible?: boolean;
+  opacity?: number;
+  locked?: boolean;
+  parentId?: string | null;
+  order?: number;
 }
 
 export interface ImageItem extends BaseCanvasItem {
@@ -94,7 +145,14 @@ export interface StrokeItem {
   color: string;
   size: number;
   opacity?: number;
+  density?: number;
   hardness?: number;
+  textureGrain?: number;
+  paintAmount?: number;
+  colorStretch?: number;
+  subColorMix?: number;
+  /** Per-point wet-mixed RGB hex colors sampled live from the canvas for Impasto Oil / Dense Sketch */
+  oilColors?: string[];
   points: StrokePoint[];
   /** Used when brush === 'lassoFill' (Fill or Backspace Erase) */
   region?: SelectionRegion;

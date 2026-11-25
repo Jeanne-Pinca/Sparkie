@@ -1,16 +1,28 @@
 import { create } from 'zustand';
 import { loadBoard, saveBoard } from '../db/storage';
 import { combineSelection } from '../utils/selection';
+import {
+  buildFlattenedLayerTree,
+  DEFAULT_ITEMS_FOLDER_ID,
+  moveNodesInTree,
+  nodeKey,
+  type LayerNodeKind,
+  type LayerNodeRef,
+} from '../utils/layerTree';
 import type {
+  BrushType,
   CanvasItem,
   EraserMode,
   ImageItem,
   LassoMode,
   Layer,
+  LayerFolder,
+  LiquifyMode,
   NoteItem,
   PaletteItem,
   PixelStampData,
   SelectionRegion,
+  SparkieBrushPreset,
   StrokeItem,
   SwatchItem,
   TextItem,
@@ -27,6 +39,8 @@ export type EyedropperTarget =
 interface HistorySnapshot {
   items: CanvasItem[];
   strokes: StrokeItem[];
+  layers: Layer[];
+  folders: LayerFolder[];
 }
 
 const MAX_HISTORY = 50;
@@ -38,7 +52,9 @@ interface CanvasState {
   items: CanvasItem[];
   strokes: StrokeItem[];
   layers: Layer[];
+  folders: LayerFolder[];
   activeLayerId: string;
+  selectedLayerKeys: string[];
   past: HistorySnapshot[];
   future: HistorySnapshot[];
   selectedIds: string[];
@@ -46,7 +62,14 @@ interface CanvasState {
   brushColor: string;
   brushSize: number;
   brushOpacity: number;
+  brushDensity: number;
   brushHardness: number;
+  brushTexture: number;
+  oilPaintAmount: number;
+  oilColorStretch: number;
+  subColorMix: number;
+  savedBrushPresets: SparkieBrushPreset[];
+  activeBrushPresetId: string | null;
   presetColors: string[];
   primaryColor: string;
   secondaryColor: string;
@@ -54,8 +77,16 @@ interface CanvasState {
   isTransparentColor: boolean;
   eraserMode: EraserMode;
   lassoMode: LassoMode;
+  liquifyMode: LiquifyMode;
+  liquifySize: number;
+  liquifyStrength: number;
+  liquifyOpacity: number;
+  canvasFlippedX: boolean;
   selectionRegion: SelectionRegion;
   stabilization: number;
+  pressureCurve: [number, number, number, number];
+  pressureAffectsSize: boolean;
+  pressureAffectsOpacity: boolean;
   showDotGrid: boolean;
   showBrushCursor: boolean;
   allowPenToType: boolean;
@@ -82,13 +113,28 @@ interface CanvasState {
   setBrushColor: (color: string) => void;
   setBrushSize: (size: number) => void;
   setBrushOpacity: (opacity: number) => void;
+  setBrushDensity: (density: number) => void;
   setBrushHardness: (hardness: number) => void;
+  setBrushTexture: (texture: number) => void;
+  setOilPaintAmount: (amount: number) => void;
+  setOilColorStretch: (stretch: number) => void;
+  setSubColorMix: (mix: number) => void;
+  saveBrushPreset: (name: string) => void;
+  applyBrushPreset: (id: string) => void;
+  deleteBrushPreset: (id: string) => void;
   setPresetColor: (index: number, hex: string) => void;
   selectColorSlot: (slot: 'primary' | 'secondary') => void;
   swapColorSlots: () => void;
   toggleTransparentColor: () => void;
   setEraserMode: (mode: EraserMode) => void;
   setLassoMode: (mode: LassoMode) => void;
+  setLiquifyMode: (mode: LiquifyMode) => void;
+  setLiquifySize: (size: number) => void;
+  setLiquifyStrength: (strength: number) => void;
+  setLiquifyOpacity: (opacity: number) => void;
+  toggleCanvasFlip: () => void;
+  commitLiquifyRegion: (cutRegion: SelectionRegion, stamp: PixelStampData) => string;
+  patchStrokeStampUrl: (strokeId: string, dataUrl: string) => void;
   applyLassoPolygon: (points: [number, number][], modeOverride?: LassoMode) => void;
   setSelectionRegion: (region: SelectionRegion) => void;
   commitSelectionPixelMove: (
@@ -100,6 +146,9 @@ interface CanvasState {
   fillSelection: () => void;
   eraseSelection: () => void;
   setStabilization: (value: number) => void;
+  setPressureCurve: (curve: [number, number, number, number]) => void;
+  togglePressureAffectsSize: () => void;
+  togglePressureAffectsOpacity: () => void;
   toggleDotGrid: () => void;
   toggleBrushCursor: () => void;
   toggleAllowPenToType: () => void;
@@ -129,13 +178,15 @@ interface CanvasState {
   deleteSelected: () => void;
   bringToFront: (id: string) => void;
 
-  // Strokes
+  // Layers & Folders (CSP Hierarchy)
   setActiveTab: (tab: WorkspaceTab) => void;
   toggleLayersPanel: () => void;
+  setSelectedLayerKeys: (keys: string[]) => void;
   addLayer: () => void;
   deleteLayer: (id: string) => void;
   setActiveLayer: (id: string) => void;
   toggleLayerVisibility: (id: string) => void;
+  toggleLayerLock: (id: string) => void;
   setLayerOpacity: (id: string, opacity: number) => void;
   renameLayer: (id: string, name: string) => void;
   moveLayer: (id: string, dir: 'up' | 'down') => void;
@@ -145,6 +196,25 @@ interface CanvasState {
     action: 'up' | 'down' | 'top' | 'bottom'
   ) => void;
   toggleItemVisibility: (id: string) => void;
+  toggleItemLock: (id: string) => void;
+  setItemOpacity: (id: string, opacity: number) => void;
+  renameItem: (id: string, name: string) => void;
+  addFolder: (name?: string, parentId?: string | null) => void;
+  deleteFolder: (id: string) => void;
+  ungroupFolder: (id: string) => void;
+  renameFolder: (id: string, name: string) => void;
+  toggleFolderCollapsed: (id: string) => void;
+  toggleFolderVisibility: (id: string) => void;
+  toggleFolderLock: (id: string) => void;
+  setFolderOpacity: (id: string, opacity: number) => void;
+  moveTreeNodes: (
+    dragNodes: LayerNodeRef[],
+    target: LayerNodeRef,
+    position: 'above' | 'below' | 'inside'
+  ) => void;
+  groupNodesInFolder: (nodes: LayerNodeRef[]) => void;
+  duplicateLayerNode: (kind: LayerNodeKind, id: string) => void;
+  mergeSketchLayerDown: (layerId: string) => void;
   addStroke: (stroke: StrokeItem) => void;
   deleteStroke: (id: string) => void;
   clearStrokes: () => void;
@@ -153,6 +223,18 @@ interface CanvasState {
 }
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+const DEFAULT_FOLDERS: LayerFolder[] = [
+  {
+    id: DEFAULT_ITEMS_FOLDER_ID,
+    name: 'Board Items',
+    visible: true,
+    opacity: 1,
+    collapsed: false,
+    parentId: null,
+    order: 1,
+  },
+];
 
 const STARTER_ITEMS: CanvasItem[] = [
   {
@@ -163,6 +245,9 @@ const STARTER_ITEMS: CanvasItem[] = [
     width: 244,
     height: 276,
     zIndex: 1,
+    parentId: DEFAULT_ITEMS_FOLDER_ID,
+    order: 1,
+    opacity: 1,
     title: 'Strawberry Milk Palette',
     swatches: [
       { id: 'sw-1', hex: '#FFD6E5', label: 'Baby Pink' },
@@ -179,9 +264,12 @@ const STARTER_ITEMS: CanvasItem[] = [
     width: 260,
     height: 195,
     zIndex: 2,
+    parentId: DEFAULT_ITEMS_FOLDER_ID,
+    order: 2,
+    opacity: 1,
     title: 'Welcome to Sparkie ✦',
     content:
-      'Made by an artist; for artists.\n\n• Drag & drop or Ctrl+V images anywhere\n• Click any hex swatch to copy\n• Hold Space + drag to pan, scroll to zoom\n• Switch brushes below to sketch!',
+      'Made by an artist; for artists.\n\n• Drag & drop or Ctrl+V images anywhere\n• Click any hex swatch to copy\n• Hold Space + drag to pan, scroll to zoom\n• Press Tab to hide/show workspace panels!',
     bgColor: '#FFE8F0',
   },
 ];
@@ -190,8 +278,39 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 const DEFAULT_LAYERS: Layer[] = [
-  { id: 'layer-1', name: 'Sketch Layer 1', visible: true, opacity: 1, zIndex: 10 },
+  {
+    id: 'layer-1',
+    name: 'Sketch Layer 1',
+    visible: true,
+    opacity: 1,
+    zIndex: 10,
+    parentId: null,
+    order: 2,
+  },
 ];
+
+function getDefaultItemParent(folders: LayerFolder[]): string | null {
+  return folders.some((f) => f.id === DEFAULT_ITEMS_FOLDER_ID) ? DEFAULT_ITEMS_FOLDER_ID : null;
+}
+
+function getNextOrderInParent(
+  layers: Layer[],
+  folders: LayerFolder[],
+  items: CanvasItem[],
+  parentId: string | null
+): number {
+  let max = 0;
+  for (const f of folders) {
+    if ((f.parentId ?? null) === parentId) max = Math.max(max, f.order ?? 0);
+  }
+  for (const l of layers) {
+    if ((l.parentId ?? null) === parentId) max = Math.max(max, l.order ?? l.zIndex ?? 0);
+  }
+  for (const it of items) {
+    if ((it.parentId ?? null) === parentId) max = Math.max(max, it.order ?? it.zIndex ?? 0);
+  }
+  return max + 1;
+}
 
 function persistNow(state: CanvasState): Promise<void> {
   if (!state.isLoaded) return Promise.resolve();
@@ -200,9 +319,14 @@ function persistNow(state: CanvasState): Promise<void> {
     items: state.items,
     strokes: state.strokes,
     layers: state.layers,
+    folders: state.folders,
+    savedBrushPresets: state.savedBrushPresets,
     viewport: state.viewport,
     theme: state.theme,
     stabilization: state.stabilization,
+    pressureCurve: state.pressureCurve,
+    pressureAffectsSize: state.pressureAffectsSize,
+    pressureAffectsOpacity: state.pressureAffectsOpacity,
     showDotGrid: state.showDotGrid,
     showBrushCursor: state.showBrushCursor,
     allowPenToType: state.allowPenToType,
@@ -226,7 +350,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   items: STARTER_ITEMS,
   strokes: [],
   layers: DEFAULT_LAYERS,
+  folders: DEFAULT_FOLDERS,
   activeLayerId: 'layer-1',
+  selectedLayerKeys: [nodeKey('layer', 'layer-1')],
   past: [],
   future: [],
   selectedIds: [],
@@ -234,7 +360,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   brushColor: '#3D2530',
   brushSize: 5,
   brushOpacity: 1,
+  brushDensity: 1,
   brushHardness: 0.4,
+  brushTexture: 0.35,
+  oilPaintAmount: 0.82,
+  oilColorStretch: 0.2,
+  subColorMix: 0.21,
+  savedBrushPresets: [],
+  activeBrushPresetId: null,
   presetColors: ['#3D2530', '#E57399', '#2A9D8F', '#F4A261'],
   primaryColor: '#3D2530',
   secondaryColor: '#E57399',
@@ -242,8 +375,16 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   isTransparentColor: false,
   eraserMode: 'precise',
   lassoMode: 'replace',
+  liquifyMode: 'push',
+  liquifySize: 56,
+  liquifyStrength: 0.55,
+  liquifyOpacity: 1,
+  canvasFlippedX: false,
   selectionRegion: [],
   stabilization: 25,
+  pressureCurve: [0.25, 0.35, 0.75, 0.85],
+  pressureAffectsSize: true,
+  pressureAffectsOpacity: true,
   showDotGrid: true,
   showBrushCursor: true,
   allowPenToType: false,
@@ -262,24 +403,47 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     try {
       const saved = await loadBoard();
       if (saved) {
+        const hasSavedFolders = Array.isArray(saved.folders);
+        const loadedFolders: LayerFolder[] = hasSavedFolders
+          ? saved.folders!
+          : DEFAULT_FOLDERS;
+        const defaultItemParent = hasSavedFolders ? null : DEFAULT_ITEMS_FOLDER_ID;
+
+        const loadedItems = saved.items.map((it, idx) => ({
+          ...it,
+          parentId: it.parentId !== undefined ? it.parentId : defaultItemParent,
+          order: it.order ?? it.zIndex ?? idx + 1,
+          opacity: it.opacity ?? 1,
+        }));
+
         const loadedLayers =
           saved.layers && saved.layers.length > 0
             ? saved.layers.map((l, idx) => ({
                 ...l,
                 zIndex: l.zIndex ?? 10 + idx,
+                parentId: l.parentId !== undefined ? l.parentId : null,
+                order: l.order ?? l.zIndex ?? 10 + idx,
               }))
             : DEFAULT_LAYERS;
+
+        const activeId = loadedLayers[loadedLayers.length - 1].id;
         set({
           boardName: saved.name,
-          items: saved.items,
+          items: loadedItems,
           strokes: saved.strokes,
           layers: loadedLayers,
-          activeLayerId: loadedLayers[loadedLayers.length - 1].id,
+          folders: loadedFolders,
+          savedBrushPresets: saved.savedBrushPresets ?? [],
+          activeLayerId: activeId,
+          selectedLayerKeys: [nodeKey('layer', activeId)],
           past: [],
           future: [],
           viewport: saved.viewport,
           theme: saved.theme,
           stabilization: saved.stabilization ?? 25,
+          pressureCurve: saved.pressureCurve ?? [0.25, 0.35, 0.75, 0.85],
+          pressureAffectsSize: saved.pressureAffectsSize ?? true,
+          pressureAffectsOpacity: saved.pressureAffectsOpacity ?? true,
           showDotGrid: saved.showDotGrid ?? true,
           showBrushCursor: saved.showBrushCursor ?? true,
           allowPenToType: saved.allowPenToType ?? false,
@@ -297,40 +461,78 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   pushHistory: () => {
     set((s) => ({
-      past: [...s.past.slice(-(MAX_HISTORY - 1)), { items: s.items, strokes: s.strokes }],
+      past: [
+        ...s.past.slice(-(MAX_HISTORY - 1)),
+        { items: s.items, strokes: s.strokes, layers: s.layers, folders: s.folders },
+      ],
       future: [],
     }));
   },
 
   undo: () => {
-    const { past, items, strokes } = get();
+    const { past, items, strokes, layers, folders } = get();
     if (past.length === 0) return;
     const previous = past[past.length - 1];
     set({
       items: previous.items,
       strokes: previous.strokes,
+      layers: previous.layers,
+      folders: previous.folders,
       past: past.slice(0, -1),
-      future: [{ items, strokes }, ...get().future].slice(0, MAX_HISTORY),
+      future: [{ items, strokes, layers, folders }, ...get().future].slice(0, MAX_HISTORY),
       selectedIds: [],
     });
     scheduleSave(get);
   },
 
   redo: () => {
-    const { future, items, strokes } = get();
+    const { future, items, strokes, layers, folders } = get();
     if (future.length === 0) return;
     const next = future[0];
     set({
       items: next.items,
       strokes: next.strokes,
-      past: [...get().past, { items, strokes }].slice(-MAX_HISTORY),
+      layers: next.layers,
+      folders: next.folders,
+      past: [...get().past, { items, strokes, layers, folders }].slice(-MAX_HISTORY),
       future: future.slice(1),
       selectedIds: [],
     });
     scheduleSave(get);
   },
 
-  setTool: (tool) => set({ tool }),
+  setTool: (tool) => {
+    // Apply curated CSP-tuned signature defaults when switching to Dense Sketch or Impasto Oil
+    if (tool === 'denseSketch') {
+      set({
+        tool,
+        activeBrushPresetId: null,
+        brushOpacity: 1,
+        brushDensity: 0.76,
+        brushHardness: 0.3,
+        brushTexture: 0.32,
+        oilPaintAmount: 0.79,
+        oilColorStretch: 0.2,
+        subColorMix: 0,
+      });
+      return;
+    }
+    if (tool === 'oil') {
+      set({
+        tool,
+        activeBrushPresetId: null,
+        brushOpacity: 1,
+        brushDensity: 0.84,
+        brushHardness: 1,
+        brushTexture: 0.4,
+        oilPaintAmount: 0.82,
+        oilColorStretch: 0.2,
+        subColorMix: 0.21,
+      });
+      return;
+    }
+    set({ tool, activeBrushPresetId: null });
+  },
   startEyedropper: (eyedropperTarget) => set({ eyedropperTarget, eyedropperPreviewHex: null }),
   setEyedropperPreviewHex: (eyedropperPreviewHex) => set({ eyedropperPreviewHex }),
   stopEyedropper: () => set({ eyedropperTarget: null, eyedropperPreviewHex: null }),
@@ -347,8 +549,89 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setBrushOpacity: (brushOpacity) =>
     set({ brushOpacity: Math.min(1, Math.max(0.1, brushOpacity)) }),
 
+  setBrushDensity: (brushDensity) =>
+    set({ brushDensity: Math.min(1, Math.max(0.05, brushDensity)) }),
+
   setBrushHardness: (brushHardness) =>
     set({ brushHardness: Math.min(1, Math.max(0, brushHardness)) }),
+
+  setBrushTexture: (brushTexture) =>
+    set({ brushTexture: Math.min(1, Math.max(0, brushTexture)) }),
+
+  setOilPaintAmount: (oilPaintAmount) =>
+    set({ oilPaintAmount: Math.min(1, Math.max(0, oilPaintAmount)) }),
+
+  setOilColorStretch: (oilColorStretch) =>
+    set({ oilColorStretch: Math.min(1, Math.max(0, oilColorStretch)) }),
+
+  setSubColorMix: (subColorMix) =>
+    set({ subColorMix: Math.min(1, Math.max(0, subColorMix)) }),
+
+  saveBrushPreset: (name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const s = get();
+    const validBrushes: BrushType[] = [
+      'fountain',
+      'pencil',
+      'denseSketch',
+      'soft',
+      'oil',
+      'highlighter',
+      'dotted',
+    ];
+    const baseBrush: BrushType = validBrushes.includes(s.tool as BrushType)
+      ? (s.tool as BrushType)
+      : 'oil';
+    const preset: SparkieBrushPreset = {
+      id: `preset-${uid()}`,
+      name: trimmed,
+      baseBrush,
+      size: s.brushSize,
+      opacity: s.brushOpacity,
+      density: s.brushDensity,
+      hardness: s.brushHardness,
+      textureGrain: s.brushTexture,
+      paintAmount: s.oilPaintAmount,
+      colorStretch: s.oilColorStretch,
+      subColorMix: s.subColorMix,
+      stabilization: s.stabilization,
+    };
+    set((cur) => ({
+      savedBrushPresets: [...cur.savedBrushPresets, preset],
+      activeBrushPresetId: preset.id,
+    }));
+    scheduleSave(get);
+    void persistNow(get());
+    get().showToast(`Saved preset "${trimmed}"`);
+  },
+
+  applyBrushPreset: (id) => {
+    const preset = get().savedBrushPresets.find((p) => p.id === id);
+    if (!preset) return;
+    set({
+      tool: preset.baseBrush,
+      activeBrushPresetId: preset.id,
+      brushSize: preset.size,
+      brushOpacity: preset.opacity,
+      brushDensity: preset.density,
+      brushHardness: preset.hardness,
+      brushTexture: preset.textureGrain,
+      oilPaintAmount: preset.paintAmount,
+      oilColorStretch: preset.colorStretch,
+      subColorMix: preset.subColorMix,
+      stabilization: preset.stabilization,
+    });
+  },
+
+  deleteBrushPreset: (id) => {
+    set((s) => ({
+      savedBrushPresets: s.savedBrushPresets.filter((p) => p.id !== id),
+      activeBrushPresetId: s.activeBrushPresetId === id ? null : s.activeBrushPresetId,
+    }));
+    scheduleSave(get);
+    void persistNow(get());
+  },
 
   setPresetColor: (index, hex) =>
     set((s) => {
@@ -384,6 +667,53 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setEraserMode: (eraserMode) => set({ eraserMode }),
 
   setLassoMode: (lassoMode) => set({ lassoMode }),
+  setLiquifyMode: (liquifyMode) => set({ liquifyMode }),
+  setLiquifySize: (liquifySize) => set({ liquifySize: Math.min(160, Math.max(12, Math.round(liquifySize))) }),
+  setLiquifyStrength: (liquifyStrength) =>
+    set({ liquifyStrength: Math.min(1, Math.max(0.08, liquifyStrength)) }),
+  setLiquifyOpacity: (liquifyOpacity) =>
+    set({ liquifyOpacity: Math.min(1, Math.max(0.1, liquifyOpacity)) }),
+  toggleCanvasFlip: () => {
+    const next = !get().canvasFlippedX;
+    set({ canvasFlippedX: next });
+    get().showToast(next ? 'Canvas Flipped Horizontally (F to restore)' : 'Canvas Unflipped');
+  },
+  commitLiquifyRegion: (cutRegion, stamp) => {
+    get().pushHistory();
+    const state = get();
+    const stampId = `liq-stamp-${uid()}`;
+    const cutStroke: StrokeItem = {
+      id: `liq-cut-${uid()}`,
+      layerId: state.activeLayerId,
+      brush: 'lassoFill',
+      color: '#000000',
+      size: 1,
+      opacity: 1,
+      points: [],
+      region: cutRegion,
+      isEraser: true,
+    };
+    const stampStroke: StrokeItem = {
+      id: stampId,
+      layerId: state.activeLayerId,
+      brush: 'pixelStamp',
+      color: '#000000',
+      size: 1,
+      opacity: 1,
+      points: [],
+      stamp,
+    };
+    set((s) => ({ strokes: [...s.strokes, cutStroke, stampStroke] }));
+    scheduleSave(get);
+    return stampId;
+  },
+  patchStrokeStampUrl: (strokeId, dataUrl) => {
+    set((s) => ({
+      strokes: s.strokes.map((st) =>
+        st.id === strokeId && st.stamp ? { ...st, stamp: { ...st.stamp, dataUrl } } : st
+      ),
+    }));
+  },
 
   applyLassoPolygon: (points, modeOverride) => {
     if (points.length < 3) return;
@@ -473,6 +803,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     scheduleSave(get);
   },
 
+  setPressureCurve: (pressureCurve) => {
+    set({ pressureCurve });
+    scheduleSave(get);
+  },
+
+  togglePressureAffectsSize: () => {
+    set((s) => ({ pressureAffectsSize: !s.pressureAffectsSize }));
+    scheduleSave(get);
+  },
+
+  togglePressureAffectsOpacity: () => {
+    set((s) => ({ pressureAffectsOpacity: !s.pressureAffectsOpacity }));
+    scheduleSave(get);
+  },
+
   toggleDotGrid: () => {
     set((s) => ({ showDotGrid: !s.showDotGrid }));
     scheduleSave(get);
@@ -516,18 +861,38 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     scheduleSave(get);
   },
 
-  selectItem: (id) => set({ selectedIds: id ? [id] : [] }),
-
-  toggleSelectItem: (id) =>
+  selectItem: (id) =>
     set((s) => ({
-      selectedIds: s.selectedIds.includes(id)
-        ? s.selectedIds.filter((sid) => sid !== id)
-        : [...s.selectedIds, id],
+      selectedIds: id ? [id] : [],
+      selectedLayerKeys: id ? [nodeKey('item', id)] : [nodeKey('layer', s.activeLayerId)],
     })),
 
-  setSelectedIds: (selectedIds) => set({ selectedIds }),
+  toggleSelectItem: (id) =>
+    set((s) => {
+      const next = s.selectedIds.includes(id)
+        ? s.selectedIds.filter((sid) => sid !== id)
+        : [...s.selectedIds, id];
+      return {
+        selectedIds: next,
+        selectedLayerKeys:
+          next.length > 0 ? next.map((sid) => nodeKey('item', sid)) : [nodeKey('layer', s.activeLayerId)],
+      };
+    }),
 
-  selectAll: () => set((s) => ({ selectedIds: s.items.map((item) => item.id) })),
+  setSelectedIds: (selectedIds) =>
+    set((s) => ({
+      selectedIds,
+      selectedLayerKeys:
+        selectedIds.length > 0
+          ? selectedIds.map((sid) => nodeKey('item', sid))
+          : [nodeKey('layer', s.activeLayerId)],
+    })),
+
+  selectAll: () =>
+    set((s) => ({
+      selectedIds: s.items.map((item) => item.id),
+      selectedLayerKeys: s.items.map((item) => nodeKey('item', item.id)),
+    })),
 
   toggleGrayscale: () => {
     const next = !get().grayscaleMode;
@@ -545,7 +910,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   addImage: (src, name, x, y, width, height) => {
     get().pushHistory();
-    const maxZ = get().items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
+    const s0 = get();
+    const parentId = getDefaultItemParent(s0.folders);
+    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const newItem: ImageItem = {
       id: uid(),
       type: 'image',
@@ -556,19 +924,29 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       width,
       height,
       zIndex: maxZ + 1,
+      parentId,
+      order,
       flippedX: false,
       opacity: 1,
       showDetails: false,
     };
-    set((s) => ({ items: [...s.items, newItem], selectedIds: [newItem.id], tool: 'select' }));
+    set((s) => ({
+      items: [...s.items, newItem],
+      selectedIds: [newItem.id],
+      selectedLayerKeys: [nodeKey('item', newItem.id)],
+      tool: 'select',
+    }));
     scheduleSave(get);
   },
 
   addNote: (x, y) => {
     get().pushHistory();
-    const maxZ = get().items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
+    const s0 = get();
+    const parentId = getDefaultItemParent(s0.folders);
+    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const noteColors = ['#FFE8F0', '#FFF6CC', '#E6F5EC', '#ECE6FA'];
-    const bgColor = noteColors[get().items.length % noteColors.length];
+    const bgColor = noteColors[s0.items.length % noteColors.length];
     const newItem: NoteItem = {
       id: uid(),
       type: 'note',
@@ -577,17 +955,28 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       width: 240,
       height: 170,
       zIndex: maxZ + 1,
+      parentId,
+      order,
+      opacity: 1,
       title: 'Studio Note',
       content: '',
       bgColor,
     };
-    set((s) => ({ items: [...s.items, newItem], selectedIds: [newItem.id], tool: 'select' }));
+    set((s) => ({
+      items: [...s.items, newItem],
+      selectedIds: [newItem.id],
+      selectedLayerKeys: [nodeKey('item', newItem.id)],
+      tool: 'select',
+    }));
     scheduleSave(get);
   },
 
   addText: (x, y) => {
     get().pushHistory();
-    const maxZ = get().items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
+    const s0 = get();
+    const parentId = getDefaultItemParent(s0.folders);
+    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const newItem: TextItem = {
       id: uid(),
       type: 'text',
@@ -596,18 +985,29 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       width: 220,
       height: 54,
       zIndex: maxZ + 1,
+      parentId,
+      order,
+      opacity: 1,
       content: '',
       fontSize: 20,
-      color: get().theme === 'midnight' ? '#F3F3F6' : '#3D2530',
+      color: s0.theme === 'midnight' ? '#F3F3F6' : '#3D2530',
       bold: false,
     };
-    set((s) => ({ items: [...s.items, newItem], selectedIds: [newItem.id], tool: 'select' }));
+    set((s) => ({
+      items: [...s.items, newItem],
+      selectedIds: [newItem.id],
+      selectedLayerKeys: [nodeKey('item', newItem.id)],
+      tool: 'select',
+    }));
     scheduleSave(get);
   },
 
   addPalette: (x, y) => {
     get().pushHistory();
-    const maxZ = get().items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
+    const s0 = get();
+    const parentId = getDefaultItemParent(s0.folders);
+    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const newItem: PaletteItem = {
       id: uid(),
       type: 'palette',
@@ -616,6 +1016,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       width: 244,
       height: 260,
       zIndex: maxZ + 1,
+      parentId,
+      order,
+      opacity: 1,
       title: 'New Palette',
       swatches: [
         { id: uid(), hex: '#F9B4C9', label: 'Blush' },
@@ -623,13 +1026,21 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         { id: uid(), hex: '#6D9DC5', label: 'Sky' },
       ],
     };
-    set((s) => ({ items: [...s.items, newItem], selectedIds: [newItem.id], tool: 'select' }));
+    set((s) => ({
+      items: [...s.items, newItem],
+      selectedIds: [newItem.id],
+      selectedLayerKeys: [nodeKey('item', newItem.id)],
+      tool: 'select',
+    }));
     scheduleSave(get);
   },
 
   addSwatchCard: (hex, label, x, y) => {
     get().pushHistory();
-    const maxZ = get().items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
+    const s0 = get();
+    const parentId = getDefaultItemParent(s0.folders);
+    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const newItem: SwatchItem = {
       id: uid(),
       type: 'swatch',
@@ -638,10 +1049,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       width: 126,
       height: 164,
       zIndex: maxZ + 1,
+      parentId,
+      order,
+      opacity: 1,
       hex: hex.toUpperCase(),
       label: label || hex.toUpperCase(),
     };
-    set((s) => ({ items: [...s.items, newItem], selectedIds: [newItem.id], tool: 'select' }));
+    set((s) => ({
+      items: [...s.items, newItem],
+      selectedIds: [newItem.id],
+      selectedLayerKeys: [nodeKey('item', newItem.id)],
+      tool: 'select',
+    }));
     scheduleSave(get);
   },
 
@@ -724,9 +1143,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   setActiveTab: (activeTab) => set({ activeTab }),
   toggleLayersPanel: () => set((s) => ({ layersPanelOpen: !s.layersPanelOpen })),
+  setSelectedLayerKeys: (selectedLayerKeys) => set({ selectedLayerKeys }),
 
   addLayer: () => {
     const state = get();
+    state.pushHistory();
+    const order = getNextOrderInParent(state.layers, state.folders, state.items, null);
     const maxZ = Math.max(
       0,
       ...state.items.map((i) => i.zIndex),
@@ -739,8 +1161,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       visible: true,
       opacity: 1,
       zIndex: maxZ + 1,
+      parentId: null,
+      order,
     };
-    set((s) => ({ layers: [...s.layers, newLayer], activeLayerId: newLayer.id }));
+    set((s) => ({
+      layers: [...s.layers, newLayer],
+      activeLayerId: newLayer.id,
+      selectedLayerKeys: [nodeKey('layer', newLayer.id)],
+    }));
     scheduleSave(get);
   },
 
@@ -749,19 +1177,32 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (layers.length <= 1) return;
     get().pushHistory();
     const nextLayers = layers.filter((l) => l.id !== id);
+    const nextActive = get().activeLayerId === id ? nextLayers[nextLayers.length - 1].id : get().activeLayerId;
     set((s) => ({
       layers: nextLayers,
-      activeLayerId: s.activeLayerId === id ? nextLayers[nextLayers.length - 1].id : s.activeLayerId,
+      activeLayerId: nextActive,
+      selectedLayerKeys: s.selectedLayerKeys.filter((k) => k !== nodeKey('layer', id)),
       strokes: s.strokes.filter((st) => (st.layerId ?? 'layer-1') !== id),
     }));
     scheduleSave(get);
   },
 
-  setActiveLayer: (activeLayerId) => set({ activeLayerId }),
+  setActiveLayer: (activeLayerId) =>
+    set({
+      activeLayerId,
+      selectedLayerKeys: [nodeKey('layer', activeLayerId)],
+    }),
 
   toggleLayerVisibility: (id) => {
     set((s) => ({
       layers: s.layers.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l)),
+    }));
+    scheduleSave(get);
+  },
+
+  toggleLayerLock: (id) => {
+    set((s) => ({
+      layers: s.layers.map((l) => (l.id === id ? { ...l, locked: !l.locked } : l)),
     }));
     scheduleSave(get);
   },
@@ -788,7 +1229,6 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   reorderStackEntry: (kind, id, action) => {
     const state = get();
-    // Build unified stack sorted from bottom (lowest zIndex) to top (highest zIndex)
     const entries: { kind: 'layer' | 'item'; id: string; z: number }[] = [
       ...state.layers.map((l) => ({ kind: 'layer' as const, id: l.id, z: l.zIndex })),
       ...state.items.map((i) => ({ kind: 'item' as const, id: i.id, z: i.zIndex })),
@@ -798,17 +1238,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (idx === -1) return;
 
     const [entry] = entries.splice(idx, 1);
-    if (action === 'top') {
-      entries.push(entry);
-    } else if (action === 'bottom') {
-      entries.unshift(entry);
-    } else if (action === 'up') {
-      const nextIdx = Math.min(entries.length, idx + 1);
-      entries.splice(nextIdx, 0, entry);
-    } else {
-      const nextIdx = Math.max(0, idx - 1);
-      entries.splice(nextIdx, 0, entry);
-    }
+    if (action === 'top') entries.push(entry);
+    else if (action === 'bottom') entries.unshift(entry);
+    else if (action === 'up') entries.splice(Math.min(entries.length, idx + 1), 0, entry);
+    else entries.splice(Math.max(0, idx - 1), 0, entry);
 
     const zMap = new Map<string, number>();
     entries.forEach((e, i) => zMap.set(`${e.kind}:${e.id}`, i + 1));
@@ -827,6 +1260,297 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       ),
     }));
     scheduleSave(get);
+  },
+
+  toggleItemLock: (id) => {
+    set((s) => ({
+      items: s.items.map((it) => (it.id === id ? ({ ...it, locked: !it.locked } as CanvasItem) : it)),
+    }));
+    scheduleSave(get);
+  },
+
+  setItemOpacity: (id, opacity) => {
+    const clamped = Math.min(1, Math.max(0, opacity));
+    set((s) => ({
+      items: s.items.map((it) => (it.id === id ? ({ ...it, opacity: clamped } as CanvasItem) : it)),
+    }));
+    scheduleSave(get);
+  },
+
+  renameItem: (id, name) => {
+    set((s) => ({
+      items: s.items.map((it) => {
+        if (it.id !== id) return it;
+        if (it.type === 'image') return { ...it, name };
+        if (it.type === 'note' || it.type === 'palette') return { ...it, title: name };
+        if (it.type === 'swatch') return { ...it, label: name };
+        if (it.type === 'text') return { ...it, content: name };
+        return it;
+      }),
+    }));
+    scheduleSave(get);
+  },
+
+  addFolder: (name, parentId = null) => {
+    const state = get();
+    state.pushHistory();
+    const order = getNextOrderInParent(state.layers, state.folders, state.items, parentId);
+    const folder: LayerFolder = {
+      id: `folder-${uid()}`,
+      name: name ?? `Folder ${state.folders.length + 1}`,
+      visible: true,
+      opacity: 1,
+      collapsed: false,
+      parentId,
+      order,
+    };
+    set((s) => ({
+      folders: [...s.folders, folder],
+      selectedLayerKeys: [nodeKey('folder', folder.id)],
+    }));
+    scheduleSave(get);
+  },
+
+  deleteFolder: (id) => {
+    const state = get();
+    // Collect folder + all nested descendant folder IDs
+    const toRemoveFolders = new Set<string>([id]);
+    let added = true;
+    while (added) {
+      added = false;
+      for (const f of state.folders) {
+        if (f.parentId && toRemoveFolders.has(f.parentId) && !toRemoveFolders.has(f.id)) {
+          toRemoveFolders.add(f.id);
+          added = true;
+        }
+      }
+    }
+
+    // Never delete ALL sketch layers; keep at least one at root if needed
+    const remainingLayers = state.layers.filter(
+      (l) => !l.parentId || !toRemoveFolders.has(l.parentId)
+    );
+    const layersToRemove = new Set(
+      state.layers
+        .filter((l) => l.parentId && toRemoveFolders.has(l.parentId))
+        .map((l) => l.id)
+    );
+    if (remainingLayers.length === 0 && state.layers.length > 0) {
+      // Rescue the first sketch layer to root
+      const rescued = state.layers[0];
+      layersToRemove.delete(rescued.id);
+      remainingLayers.push({ ...rescued, parentId: null });
+    }
+
+    state.pushHistory();
+    const nextFolders = state.folders.filter((f) => !toRemoveFolders.has(f.id));
+    const nextItems = state.items.filter((it) => !it.parentId || !toRemoveFolders.has(it.parentId));
+    const nextStrokes = state.strokes.filter(
+      (st) => !layersToRemove.has(st.layerId ?? 'layer-1')
+    );
+    const nextActive = remainingLayers.some((l) => l.id === state.activeLayerId)
+      ? state.activeLayerId
+      : remainingLayers[remainingLayers.length - 1]?.id ?? 'layer-1';
+
+    set({
+      folders: nextFolders,
+      layers: remainingLayers,
+      items: nextItems,
+      strokes: nextStrokes,
+      activeLayerId: nextActive,
+      selectedIds: state.selectedIds.filter((sid) => nextItems.some((it) => it.id === sid)),
+      selectedLayerKeys: [nodeKey('layer', nextActive)],
+    });
+    scheduleSave(get);
+  },
+
+  ungroupFolder: (id) => {
+    const state = get();
+    const folder = state.folders.find((f) => f.id === id);
+    if (!folder) return;
+    state.pushHistory();
+    const targetParent = folder.parentId ?? null;
+    set((s) => ({
+      folders: s.folders
+        .filter((f) => f.id !== id)
+        .map((f) => (f.parentId === id ? { ...f, parentId: targetParent } : f)),
+      layers: s.layers.map((l) => (l.parentId === id ? { ...l, parentId: targetParent } : l)),
+      items: s.items.map((it) => (it.parentId === id ? { ...it, parentId: targetParent } : it)),
+      selectedLayerKeys: s.selectedLayerKeys.filter((k) => k !== nodeKey('folder', id)),
+    }));
+    scheduleSave(get);
+    get().showToast(`Ungrouped "${folder.name}"`);
+  },
+
+  renameFolder: (id, name) => {
+    set((s) => ({
+      folders: s.folders.map((f) => (f.id === id ? { ...f, name } : f)),
+    }));
+    scheduleSave(get);
+  },
+
+  toggleFolderCollapsed: (id) => {
+    set((s) => ({
+      folders: s.folders.map((f) => (f.id === id ? { ...f, collapsed: !f.collapsed } : f)),
+    }));
+    scheduleSave(get);
+  },
+
+  toggleFolderVisibility: (id) => {
+    set((s) => ({
+      folders: s.folders.map((f) => (f.id === id ? { ...f, visible: !f.visible } : f)),
+    }));
+    scheduleSave(get);
+  },
+
+  toggleFolderLock: (id) => {
+    set((s) => ({
+      folders: s.folders.map((f) => (f.id === id ? { ...f, locked: !f.locked } : f)),
+    }));
+    scheduleSave(get);
+  },
+
+  setFolderOpacity: (id, opacity) => {
+    const clamped = Math.min(1, Math.max(0, opacity));
+    set((s) => ({
+      folders: s.folders.map((f) => (f.id === id ? { ...f, opacity: clamped } : f)),
+    }));
+    scheduleSave(get);
+  },
+
+  moveTreeNodes: (dragNodes, target, position) => {
+    const state = get();
+    state.pushHistory();
+    const result = moveNodesInTree(
+      state.layers,
+      state.folders,
+      state.items,
+      dragNodes,
+      target,
+      position
+    );
+    set({
+      layers: result.layers,
+      folders: result.folders,
+      items: result.items,
+    });
+    scheduleSave(get);
+  },
+
+  groupNodesInFolder: (nodes) => {
+    if (nodes.length === 0) return;
+    const state = get();
+    state.pushHistory();
+
+    // Determine common parent from first node
+    const first = nodes[0];
+    let parentId: string | null = null;
+    if (first.kind === 'folder') {
+      parentId = state.folders.find((f) => f.id === first.id)?.parentId ?? null;
+    } else if (first.kind === 'layer') {
+      parentId = state.layers.find((l) => l.id === first.id)?.parentId ?? null;
+    } else {
+      parentId = state.items.find((i) => i.id === first.id)?.parentId ?? null;
+    }
+
+    const order = getNextOrderInParent(state.layers, state.folders, state.items, parentId);
+    const newFolder: LayerFolder = {
+      id: `folder-${uid()}`,
+      name: `Folder ${state.folders.length + 1}`,
+      visible: true,
+      opacity: 1,
+      collapsed: false,
+      parentId,
+      order,
+    };
+
+    const withFolder = [...state.folders, newFolder];
+    const result = moveNodesInTree(
+      state.layers,
+      withFolder,
+      state.items,
+      nodes,
+      { kind: 'folder', id: newFolder.id },
+      'inside'
+    );
+
+    set({
+      folders: result.folders,
+      layers: result.layers,
+      items: result.items,
+      selectedLayerKeys: [nodeKey('folder', newFolder.id)],
+    });
+    scheduleSave(get);
+    get().showToast(`Grouped into ${newFolder.name}`);
+  },
+
+  duplicateLayerNode: (kind, id) => {
+    const state = get();
+    state.pushHistory();
+    if (kind === 'layer') {
+      const orig = state.layers.find((l) => l.id === id);
+      if (!orig) return;
+      const newId = `layer-${uid()}`;
+      const copy: Layer = {
+        ...orig,
+        id: newId,
+        name: `${orig.name} copy`,
+        order: (orig.order ?? orig.zIndex ?? 1) + 0.5,
+      };
+      const copiedStrokes = state.strokes
+        .filter((st) => (st.layerId ?? 'layer-1') === id)
+        .map((st) => ({ ...st, id: uid(), layerId: newId }));
+      set((s) => ({
+        layers: [...s.layers, copy],
+        strokes: [...s.strokes, ...copiedStrokes],
+        activeLayerId: newId,
+        selectedLayerKeys: [nodeKey('layer', newId)],
+      }));
+      scheduleSave(get);
+    } else if (kind === 'item') {
+      const orig = state.items.find((it) => it.id === id);
+      if (!orig) return;
+      const newId = uid();
+      const copy = {
+        ...orig,
+        id: newId,
+        x: orig.x + 24,
+        y: orig.y + 24,
+        order: (orig.order ?? orig.zIndex ?? 1) + 0.5,
+      } as CanvasItem;
+      set((s) => ({
+        items: [...s.items, copy],
+        selectedIds: [newId],
+        selectedLayerKeys: [nodeKey('item', newId)],
+      }));
+      scheduleSave(get);
+    }
+  },
+
+  mergeSketchLayerDown: (layerId) => {
+    const state = get();
+    const flat = buildFlattenedLayerTree(state.layers, state.folders, state.items, false);
+    const sketchRows = flat.filter((r) => r.kind === 'layer');
+    const idx = sketchRows.findIndex((r) => r.id === layerId);
+    if (idx === -1 || idx >= sketchRows.length - 1) {
+      state.showToast('No sketch layer below to merge into');
+      return;
+    }
+    const targetLayerId = sketchRows[idx + 1].id;
+    state.pushHistory();
+
+    const nextStrokes = state.strokes.map((st) =>
+      (st.layerId ?? 'layer-1') === layerId ? { ...st, layerId: targetLayerId } : st
+    );
+    const nextLayers = state.layers.filter((l) => l.id !== layerId);
+    set({
+      layers: nextLayers,
+      strokes: nextStrokes,
+      activeLayerId: targetLayerId,
+      selectedLayerKeys: [nodeKey('layer', targetLayerId)],
+    });
+    scheduleSave(get);
+    get().showToast('Merged layer down');
   },
 
   addStroke: (stroke) => {
@@ -854,7 +1578,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       items: [],
       strokes: [],
       layers: DEFAULT_LAYERS,
+      folders: DEFAULT_FOLDERS,
       activeLayerId: 'layer-1',
+      selectedLayerKeys: [nodeKey('layer', 'layer-1')],
       selectedIds: [],
       viewport: { x: 0, y: 0, zoom: 1 },
     });

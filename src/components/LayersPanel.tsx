@@ -1,370 +1,777 @@
-import React from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowDown,
-  ArrowUp,
-  ChevronsDown,
-  ChevronsUp,
+  ChevronDown,
+  ChevronRight,
+  Copy,
   Eye,
   EyeOff,
+  Folder,
+  FolderOpen,
+  FolderPlus,
   Image as ImageIcon,
   Layers,
+  Lock,
+  Merge,
   Palette,
   PenTool,
+  Pencil,
   Plus,
   StickyNote,
   SwatchBook,
   Trash2,
   Type,
-  X,
+  Ungroup,
+  Unlock,
 } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
-import type { CanvasItem, Layer } from '../types/canvas';
+import {
+  buildFlattenedLayerTree,
+  nodeKey,
+  parseNodeKey,
+  type FlattenedTreeRow,
+  type LayerNodeKind,
+  type LayerNodeRef,
+} from '../utils/layerTree';
+import type { CanvasItem, Layer, LayerFolder } from '../types/canvas';
 
-type UnifiedEntry =
-  | { kind: 'layer'; z: number; data: Layer }
-  | { kind: 'item'; z: number; data: CanvasItem };
-
-function getItemDisplay(item: CanvasItem): { label: string; icon: React.ReactNode } {
+function getItemLabel(item: CanvasItem): string {
   switch (item.type) {
     case 'image':
-      return { label: item.name || 'Image', icon: <ImageIcon size={12} /> };
+      return item.name || 'Image';
     case 'note':
-      return { label: item.title || 'Sticky Note', icon: <StickyNote size={12} /> };
+      return item.title || 'Sticky Note';
     case 'palette':
-      return { label: item.title || 'Palette', icon: <Palette size={12} /> };
+      return item.title || 'Palette';
     case 'swatch':
-      return { label: item.label || item.hex, icon: <SwatchBook size={12} /> };
+      return item.label || item.hex;
     case 'text':
-      return { label: item.content.slice(0, 22) || 'Text', icon: <Type size={12} /> };
+      return item.content.slice(0, 24) || 'Text';
   }
 }
 
+function getItemIcon(item: CanvasItem): React.ReactNode {
+  switch (item.type) {
+    case 'image':
+      return <ImageIcon size={12} />;
+    case 'note':
+      return <StickyNote size={12} />;
+    case 'palette':
+      return <Palette size={12} />;
+    case 'swatch':
+      return <SwatchBook size={12} />;
+    case 'text':
+      return <Type size={12} />;
+  }
+}
+
+function getRowLabel(row: FlattenedTreeRow): string {
+  if (row.kind === 'folder') return (row.data as LayerFolder).name;
+  if (row.kind === 'layer') return (row.data as Layer).name;
+  return getItemLabel(row.data as CanvasItem);
+}
+
+interface DropTargetState {
+  target: LayerNodeRef;
+  position: 'above' | 'below' | 'inside';
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  row: FlattenedTreeRow;
+}
+
 export const LayersPanel: React.FC = () => {
-  const open = useCanvasStore((s) => s.layersPanelOpen);
   const layers = useCanvasStore((s) => s.layers);
+  const folders = useCanvasStore((s) => s.folders);
   const items = useCanvasStore((s) => s.items);
   const activeLayerId = useCanvasStore((s) => s.activeLayerId);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const selectedLayerKeys = useCanvasStore((s) => s.selectedLayerKeys);
 
-  const toggleLayersPanel = useCanvasStore((s) => s.toggleLayersPanel);
+  const setSelectedLayerKeys = useCanvasStore((s) => s.setSelectedLayerKeys);
   const addLayer = useCanvasStore((s) => s.addLayer);
+  const addFolder = useCanvasStore((s) => s.addFolder);
   const deleteLayer = useCanvasStore((s) => s.deleteLayer);
+  const deleteFolder = useCanvasStore((s) => s.deleteFolder);
   const deleteItem = useCanvasStore((s) => s.deleteItem);
+  const ungroupFolder = useCanvasStore((s) => s.ungroupFolder);
   const setActiveLayer = useCanvasStore((s) => s.setActiveLayer);
   const selectItem = useCanvasStore((s) => s.selectItem);
+  const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
   const toggleLayerVisibility = useCanvasStore((s) => s.toggleLayerVisibility);
+  const toggleFolderVisibility = useCanvasStore((s) => s.toggleFolderVisibility);
   const toggleItemVisibility = useCanvasStore((s) => s.toggleItemVisibility);
+  const toggleLayerLock = useCanvasStore((s) => s.toggleLayerLock);
+  const toggleFolderLock = useCanvasStore((s) => s.toggleFolderLock);
+  const toggleItemLock = useCanvasStore((s) => s.toggleItemLock);
   const setLayerOpacity = useCanvasStore((s) => s.setLayerOpacity);
+  const setFolderOpacity = useCanvasStore((s) => s.setFolderOpacity);
+  const setItemOpacity = useCanvasStore((s) => s.setItemOpacity);
   const renameLayer = useCanvasStore((s) => s.renameLayer);
-  const reorderStackEntry = useCanvasStore((s) => s.reorderStackEntry);
+  const renameFolder = useCanvasStore((s) => s.renameFolder);
+  const renameItem = useCanvasStore((s) => s.renameItem);
+  const toggleFolderCollapsed = useCanvasStore((s) => s.toggleFolderCollapsed);
+  const moveTreeNodes = useCanvasStore((s) => s.moveTreeNodes);
+  const groupNodesInFolder = useCanvasStore((s) => s.groupNodesInFolder);
+  const duplicateLayerNode = useCanvasStore((s) => s.duplicateLayerNode);
+  const mergeSketchLayerDown = useCanvasStore((s) => s.mergeSketchLayerDown);
 
-  if (!open) return null;
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
 
-  const activeLayer = layers.find((l) => l.id === activeLayerId) ?? layers[0];
+  // Pointer-based drag-to-reorder state (works smoothly with both XP-Pen & mouse!)
+  const [draggingNodes, setDraggingNodes] = useState<LayerNodeRef[] | null>(null);
+  const [dragGhostPos, setDragGhostPos] = useState<{ x: number; y: number } | null>(null);
+  const [dropTarget, setDropTarget] = useState<DropTargetState | null>(null);
+  const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const dragStartRef = useRef<{
+    nodes: LayerNodeRef[];
+    startX: number;
+    startY: number;
+    active: boolean;
+  } | null>(null);
+  const dropTargetRef = useRef<DropTargetState | null>(null);
 
-  // Unified CSP + Figma/Canva layer stack sorted top-to-bottom (highest zIndex first)
-  const unified: UnifiedEntry[] = [
-    ...layers.map((data) => ({ kind: 'layer' as const, z: data.zIndex, data })),
-    ...items.map((data) => ({ kind: 'item' as const, z: data.zIndex, data })),
-  ].sort((a, b) => b.z - a.z);
+  const rows = useMemo(
+    () => buildFlattenedLayerTree(layers, folders, items, true),
+    [layers, folders, items]
+  );
+
+  // Determine primary selected row for the shared CSP Opacity slider at the top
+  const primarySelectedRow = useMemo(() => {
+    const primaryKey = selectedLayerKeys[selectedLayerKeys.length - 1];
+    if (primaryKey) {
+      const found = rows.find((r) => nodeKey(r.kind, r.id) === primaryKey);
+      if (found) return found;
+    }
+    return rows.find((r) => r.kind === 'layer' && r.id === activeLayerId) ?? rows[0] ?? null;
+  }, [rows, selectedLayerKeys, activeLayerId]);
+
+  // Global Ctrl+G shortcut to group selected layers/items into a new folder
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA') return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'g' && !e.shiftKey) {
+        const state = useCanvasStore.getState();
+        const refs: LayerNodeRef[] = [];
+        if (state.selectedLayerKeys.length > 0) {
+          for (const k of state.selectedLayerKeys) {
+            const parsed = parseNodeKey(k);
+            if (parsed) refs.push(parsed);
+          }
+        } else if (state.selectedIds.length > 0) {
+          for (const id of state.selectedIds) {
+            refs.push({ kind: 'item', id });
+          }
+        }
+        if (refs.length > 0) {
+          e.preventDefault();
+          groupNodesInFolder(refs);
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [groupNodesInFolder]);
+
+  // Dismiss context menu on outside click / Escape
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onDown = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('pointerdown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
+
+  // Global pointer listeners during drag-to-reorder
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const st = dragStartRef.current;
+      if (!st) return;
+
+      if (!st.active) {
+        if (Math.hypot(e.clientX - st.startX, e.clientY - st.startY) < 6) return;
+        st.active = true;
+        setDraggingNodes(st.nodes);
+      }
+
+      setDragGhostPos({ x: e.clientX, y: e.clientY });
+
+      // Hit-test rows vertically
+      let matched: DropTargetState | null = null;
+      for (const row of rows) {
+        const key = nodeKey(row.kind, row.id);
+        const el = rowRefs.current.get(key);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
+          const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
+          if (row.kind === 'folder') {
+            const pos = relY < 0.25 ? 'above' : relY > 0.75 ? 'below' : 'inside';
+            matched = { target: { kind: row.kind, id: row.id }, position: pos };
+          } else {
+            const pos = relY < 0.5 ? 'above' : 'below';
+            matched = { target: { kind: row.kind, id: row.id }, position: pos };
+          }
+          break;
+        }
+      }
+      dropTargetRef.current = matched;
+      setDropTarget(matched);
+    };
+
+    const onUp = () => {
+      const st = dragStartRef.current;
+      if (!st) return;
+      if (st.active && dropTargetRef.current) {
+        moveTreeNodes(st.nodes, dropTargetRef.current.target, dropTargetRef.current.position);
+      }
+      dragStartRef.current = null;
+      dropTargetRef.current = null;
+      setDraggingNodes(null);
+      setDragGhostPos(null);
+      setDropTarget(null);
+    };
+
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+  }, [rows, moveTreeNodes]);
+
+  const handleRowClick = (row: FlattenedTreeRow, e: React.MouseEvent) => {
+    const key = nodeKey(row.kind, row.id);
+
+    if (e.shiftKey && selectedLayerKeys.length > 0) {
+      const anchorKey = selectedLayerKeys[0];
+      const anchorIdx = rows.findIndex((r) => nodeKey(r.kind, r.id) === anchorKey);
+      const currIdx = rows.findIndex((r) => nodeKey(r.kind, r.id) === key);
+      if (anchorIdx !== -1 && currIdx !== -1) {
+        const [start, end] = anchorIdx < currIdx ? [anchorIdx, currIdx] : [currIdx, anchorIdx];
+        const rangeKeys = rows.slice(start, end + 1).map((r) => nodeKey(r.kind, r.id));
+        setSelectedLayerKeys(rangeKeys);
+        const itemIds = rows
+          .slice(start, end + 1)
+          .filter((r) => r.kind === 'item')
+          .map((r) => r.id);
+        setSelectedIds(itemIds);
+        return;
+      }
+    }
+
+    if (e.ctrlKey || e.metaKey) {
+      const exists = selectedLayerKeys.includes(key);
+      const next = exists
+        ? selectedLayerKeys.filter((k) => k !== key)
+        : [...selectedLayerKeys, key];
+      setSelectedLayerKeys(next);
+      const nextItemIds = next
+        .map(parseNodeKey)
+        .filter((r): r is LayerNodeRef => Boolean(r && r.kind === 'item'))
+        .map((r) => r.id);
+      setSelectedIds(nextItemIds);
+      return;
+    }
+
+    // Standard single-click selection synced with canvas!
+    setSelectedLayerKeys([key]);
+    if (row.kind === 'layer') {
+      setActiveLayer(row.id);
+      selectItem(null);
+    } else if (row.kind === 'item') {
+      selectItem(row.id);
+    } else {
+      selectItem(null);
+    }
+  };
+
+  const handleRowPointerDown = (row: FlattenedTreeRow, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button, input')) return;
+    const key = nodeKey(row.kind, row.id);
+    const nodesToDrag: LayerNodeRef[] =
+      selectedLayerKeys.includes(key) && selectedLayerKeys.length > 1
+        ? selectedLayerKeys
+            .map(parseNodeKey)
+            .filter((r): r is LayerNodeRef => Boolean(r))
+        : [{ kind: row.kind, id: row.id }];
+
+    dragStartRef.current = {
+      nodes: nodesToDrag,
+      startX: e.clientX,
+      startY: e.clientY,
+      active: false,
+    };
+  };
+
+  const beginRename = (row: FlattenedTreeRow) => {
+    setRenamingKey(nodeKey(row.kind, row.id));
+    setRenameDraft(getRowLabel(row));
+  };
+
+  const commitRename = (row: FlattenedTreeRow) => {
+    const trimmed = renameDraft.trim();
+    if (trimmed) {
+      if (row.kind === 'folder') renameFolder(row.id, trimmed);
+      else if (row.kind === 'layer') renameLayer(row.id, trimmed);
+      else renameItem(row.id, trimmed);
+    }
+    setRenamingKey(null);
+  };
+
+  const selectedOpacity = primarySelectedRow
+    ? primarySelectedRow.kind === 'folder'
+      ? (primarySelectedRow.data as LayerFolder).opacity
+      : primarySelectedRow.kind === 'layer'
+        ? (primarySelectedRow.data as Layer).opacity
+        : ((primarySelectedRow.data as CanvasItem).opacity ?? 1)
+    : 1;
+
+  const handleOpacityChange = (val: number) => {
+    if (!primarySelectedRow) return;
+    const norm = val / 100;
+    if (primarySelectedRow.kind === 'folder') setFolderOpacity(primarySelectedRow.id, norm);
+    else if (primarySelectedRow.kind === 'layer') setLayerOpacity(primarySelectedRow.id, norm);
+    else setItemOpacity(primarySelectedRow.id, norm);
+  };
+
+  const handleDeleteNode = (kind: LayerNodeKind, id: string) => {
+    if (kind === 'folder') deleteFolder(id);
+    else if (kind === 'layer') deleteLayer(id);
+    else deleteItem(id);
+  };
 
   return (
-    <aside
-      onPointerDown={(e) => e.stopPropagation()}
-      className="fixed right-4 top-16 z-40 w-72 glass-panel rounded-2xl p-3 flex flex-col gap-3 shadow-2xl max-h-[74vh]"
-      style={{ background: 'var(--bg-surface)' }}
-    >
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-1.5">
-          <Layers size={14} style={{ color: 'var(--accent)' }} />
-          <span className="text-xs font-bold">Layers</span>
-          <span
-            className="text-[10px] px-1.5 py-0.5 rounded-full font-mono"
-            style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
-          >
-            {unified.length}
-          </span>
-        </div>
+    <div className="flex flex-col gap-2.5 h-full min-h-0 select-none">
+      {/* Top Action Strip: + Sketch | + Folder | Group */}
+      <div className="flex items-center justify-between gap-1">
         <div className="flex items-center gap-1">
           <button
             type="button"
             onClick={addLayer}
-            className="px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 hover:opacity-80"
+            className="px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 hover:opacity-85 transition-opacity"
             style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
             title="New Sketch Layer"
           >
-            <Plus size={12} />
+            <Plus size={11} />
             <span>Sketch</span>
           </button>
           <button
             type="button"
-            onClick={toggleLayersPanel}
-            className="p-1 rounded-lg hover:opacity-75"
-            style={{ color: 'var(--text-muted)' }}
-            title="Close Layers"
+            onClick={() => addFolder()}
+            className="px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 border hover:opacity-85 transition-opacity"
+            style={{
+              background: 'var(--bg-canvas)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-main)',
+            }}
+            title="New Layer Folder"
           >
-            <X size={13} />
+            <FolderPlus size={11} />
+            <span>Folder</span>
           </button>
         </div>
+
+        <span
+          className="text-[10px] px-1.5 py-0.5 rounded-full font-mono"
+          style={{ background: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
+          title="Drag rows to reorder or drop into folders • Ctrl+G to group"
+        >
+          {rows.length}
+        </span>
       </div>
 
-      {/* Active Drawing Layer Opacity */}
-      {activeLayer && (
+      {/* Shared CSP-style Opacity Slider for Selected Layer / Folder / Item */}
+      {primarySelectedRow && (
         <div
-          className="px-2.5 py-2 rounded-xl border flex flex-col gap-1"
+          className="px-2.5 py-1.5 rounded-xl border flex flex-col gap-1 shrink-0"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
         >
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="truncate max-w-[160px]" style={{ color: 'var(--text-muted)' }}>
-              {activeLayer.name} Opacity
+          <div className="flex items-center justify-between text-[10px]">
+            <span className="truncate max-w-[145px] font-medium" style={{ color: 'var(--text-muted)' }}>
+              {getRowLabel(primarySelectedRow)}
             </span>
-            <span className="font-mono font-semibold">{Math.round(activeLayer.opacity * 100)}%</span>
+            <span className="font-mono font-semibold" style={{ color: 'var(--text-main)' }}>
+              {Math.round(selectedOpacity * 100)}%
+            </span>
           </div>
           <input
             type="range"
             min={0}
             max={100}
-            value={Math.round(activeLayer.opacity * 100)}
-            onChange={(e) => setLayerOpacity(activeLayer.id, Number(e.target.value) / 100)}
-            className="w-full accent-[var(--accent)]"
+            value={Math.round(selectedOpacity * 100)}
+            onChange={(e) => handleOpacityChange(Number(e.target.value))}
+            className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
           />
         </div>
       )}
 
-      {/* Unified Layer Stack (Sketch Layers + Images, Notes, Palettes, Text, Swatches) */}
-      <div className="flex-1 overflow-y-auto flex flex-col gap-1.5 pr-0.5">
-        {unified.map((entry, idx) => {
-          const isTop = idx === 0;
-          const isBottom = idx === unified.length - 1;
+      {/* CSP Layer Hierarchy Tree (Drag to reorder, drop onto folders to nest!) */}
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-0.5 pr-0.5">
+        {rows.map((row) => {
+          const key = nodeKey(row.kind, row.id);
+          const isSelected =
+            selectedLayerKeys.includes(key) ||
+            (row.kind === 'item' && selectedIds.includes(row.id));
+          const isActiveSketch = row.kind === 'layer' && row.id === activeLayerId;
+          const isBeingDragged = Boolean(
+            draggingNodes?.some((d) => d.kind === row.kind && d.id === row.id)
+          );
+          const isDropAbove =
+            dropTarget?.target.kind === row.kind &&
+            dropTarget?.target.id === row.id &&
+            dropTarget.position === 'above';
+          const isDropBelow =
+            dropTarget?.target.kind === row.kind &&
+            dropTarget?.target.id === row.id &&
+            dropTarget.position === 'below';
+          const isDropInside =
+            dropTarget?.target.kind === row.kind &&
+            dropTarget?.target.id === row.id &&
+            dropTarget.position === 'inside';
 
-          if (entry.kind === 'layer') {
-            const layer = entry.data;
-            const isActive = layer.id === activeLayerId;
-            return (
-              <div
-                key={`layer-${layer.id}`}
-                onClick={() => setActiveLayer(layer.id)}
-                className="group flex items-center gap-1.5 p-2 rounded-xl border cursor-pointer transition-all"
-                style={{
-                  background: isActive ? 'var(--accent-soft)' : 'transparent',
-                  borderColor: isActive ? 'var(--accent)' : 'var(--border-subtle)',
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    toggleLayerVisibility(layer.id);
-                  }}
-                  className="p-0.5 rounded hover:opacity-80 shrink-0"
-                  style={{ color: layer.visible ? 'var(--accent)' : 'var(--text-muted)' }}
-                  title={layer.visible ? 'Hide layer' : 'Show layer'}
-                >
-                  {layer.visible ? <Eye size={13} /> : <EyeOff size={13} />}
-                </button>
+          const isVisibleSelf =
+            row.kind === 'folder'
+              ? (row.data as LayerFolder).visible
+              : row.kind === 'layer'
+                ? (row.data as Layer).visible
+                : (row.data as CanvasItem).visible !== false;
 
-                <span className="shrink-0" style={{ color: 'var(--accent)' }}>
-                  <PenTool size={12} />
-                </span>
+          const isLockedSelf =
+            row.kind === 'folder'
+              ? Boolean((row.data as LayerFolder).locked)
+              : row.kind === 'layer'
+                ? Boolean((row.data as Layer).locked)
+                : Boolean((row.data as CanvasItem).locked);
 
-                <input
-                  type="text"
-                  value={layer.name}
-                  onChange={(e) => renameLayer(layer.id, e.target.value)}
-                  onClick={(e) => e.stopPropagation()}
-                  className="flex-1 min-w-0 bg-transparent text-xs font-semibold outline-none truncate"
-                  style={{
-                    color: 'var(--text-main)',
-                    opacity: layer.visible ? 1 : 0.45,
-                  }}
-                />
-
-                <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                  <button
-                    type="button"
-                    disabled={isTop}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      reorderStackEntry('layer', layer.id, 'top');
-                    }}
-                    className="p-0.5 rounded disabled:opacity-25 hover:opacity-80"
-                    style={{ color: 'var(--text-muted)' }}
-                    title="Bring to Top"
-                  >
-                    <ChevronsUp size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isTop}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      reorderStackEntry('layer', layer.id, 'up');
-                    }}
-                    className="p-0.5 rounded disabled:opacity-25 hover:opacity-80"
-                    style={{ color: 'var(--text-muted)' }}
-                    title="Move Up"
-                  >
-                    <ArrowUp size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBottom}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      reorderStackEntry('layer', layer.id, 'down');
-                    }}
-                    className="p-0.5 rounded disabled:opacity-25 hover:opacity-80"
-                    style={{ color: 'var(--text-muted)' }}
-                    title="Move Down"
-                  >
-                    <ArrowDown size={12} />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBottom}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      reorderStackEntry('layer', layer.id, 'bottom');
-                    }}
-                    className="p-0.5 rounded disabled:opacity-25 hover:opacity-80"
-                    style={{ color: 'var(--text-muted)' }}
-                    title="Send to Bottom"
-                  >
-                    <ChevronsDown size={12} />
-                  </button>
-                  {layers.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        deleteLayer(layer.id);
-                      }}
-                      className="p-0.5 rounded hover:text-red-500"
-                      style={{ color: 'var(--text-muted)' }}
-                      title="Delete Layer"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          }
-
-          // Canvas Item Layer Row (Image, Note, Palette, Swatch, Text)
-          const item = entry.data;
-          const isSelected = selectedIds.includes(item.id);
-          const isVisible = item.visible !== false;
-          const info = getItemDisplay(item);
+          const ownOpacity =
+            row.kind === 'folder'
+              ? (row.data as LayerFolder).opacity
+              : row.kind === 'layer'
+                ? (row.data as Layer).opacity
+                : ((row.data as CanvasItem).opacity ?? 1);
 
           return (
             <div
-              key={`item-${item.id}`}
-              onClick={() => selectItem(item.id)}
-              className="group flex items-center gap-1.5 p-2 rounded-xl border cursor-pointer transition-all"
+              key={key}
+              ref={(el) => {
+                if (el) rowRefs.current.set(key, el);
+                else rowRefs.current.delete(key);
+              }}
+              onClick={(e) => handleRowClick(row, e)}
+              onDoubleClick={(e) => {
+                e.stopPropagation();
+                beginRename(row);
+              }}
+              onPointerDown={(e) => handleRowPointerDown(row, e)}
+              onContextMenu={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!selectedLayerKeys.includes(key)) {
+                  setSelectedLayerKeys([key]);
+                }
+                setContextMenu({ x: e.clientX, y: e.clientY, row });
+              }}
+              className="group relative flex items-center gap-1.5 py-1.5 px-1.5 rounded-lg cursor-grab active:cursor-grabbing transition-colors touch-none"
               style={{
-                background: isSelected ? 'var(--accent-soft)' : 'transparent',
-                borderColor: isSelected ? 'var(--accent)' : 'var(--border-subtle)',
+                paddingLeft: `${6 + row.depth * 14}px`,
+                background: isDropInside
+                  ? 'var(--accent-soft)'
+                  : isSelected || isActiveSketch
+                    ? 'var(--accent-soft)'
+                    : 'transparent',
+                boxShadow: isDropInside
+                  ? 'inset 0 0 0 1.5px var(--accent)'
+                  : isActiveSketch
+                    ? 'inset 2px 0 0 var(--accent)'
+                    : 'none',
+                opacity: isBeingDragged ? 0.35 : 1,
               }}
             >
+              {/* Pink Drop Insertion Indicator Line */}
+              {isDropAbove && (
+                <div
+                  className="absolute left-1 right-1 -top-[1px] h-[2px] rounded-full pointer-events-none z-20"
+                  style={{ background: 'var(--accent)' }}
+                />
+              )}
+              {isDropBelow && (
+                <div
+                  className="absolute left-1 right-1 -bottom-[1px] h-[2px] rounded-full pointer-events-none z-20"
+                  style={{ background: 'var(--accent)' }}
+                />
+              )}
+
+              {/* Eye Visibility Toggle */}
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  toggleItemVisibility(item.id);
+                  if (row.kind === 'folder') toggleFolderVisibility(row.id);
+                  else if (row.kind === 'layer') toggleLayerVisibility(row.id);
+                  else toggleItemVisibility(row.id);
                 }}
                 className="p-0.5 rounded hover:opacity-80 shrink-0"
-                style={{ color: isVisible ? 'var(--text-main)' : 'var(--text-muted)' }}
-                title={isVisible ? 'Hide item' : 'Show item'}
+                style={{
+                  color: isVisibleSelf
+                    ? row.effectiveVisible
+                      ? 'var(--accent)'
+                      : 'var(--text-muted)'
+                    : 'var(--text-muted)',
+                  opacity: isVisibleSelf ? (row.effectiveVisible ? 1 : 0.45) : 0.4,
+                }}
+                title={isVisibleSelf ? 'Hide' : 'Show'}
               >
-                {isVisible ? <Eye size={13} /> : <EyeOff size={13} />}
+                {isVisibleSelf ? <Eye size={12} /> : <EyeOff size={12} />}
               </button>
 
-              <span className="shrink-0" style={{ color: 'var(--text-muted)' }}>
-                {info.icon}
-              </span>
+              {/* Folder Collapse Chevron */}
+              {row.kind === 'folder' && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleFolderCollapsed(row.id);
+                  }}
+                  className="p-0.5 -ml-0.5 rounded hover:opacity-80 shrink-0"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  {(row.data as LayerFolder).collapsed ? (
+                    <ChevronRight size={12} />
+                  ) : (
+                    <ChevronDown size={12} />
+                  )}
+                </button>
+              )}
 
+              {/* Row Kind Icon */}
               <span
-                className="flex-1 min-w-0 text-xs font-medium truncate"
+                className="shrink-0"
                 style={{
-                  color: 'var(--text-main)',
-                  opacity: isVisible ? 1 : 0.45,
+                  color:
+                    row.kind === 'layer' || row.kind === 'folder'
+                      ? 'var(--accent)'
+                      : 'var(--text-muted)',
                 }}
               >
-                {info.label}
+                {row.kind === 'folder' ? (
+                  (row.data as LayerFolder).collapsed ? (
+                    <Folder size={13} />
+                  ) : (
+                    <FolderOpen size={13} />
+                  )
+                ) : row.kind === 'layer' ? (
+                  <PenTool size={12} />
+                ) : (
+                  getItemIcon(row.data as CanvasItem)
+                )}
               </span>
 
-              <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
-                <button
-                  type="button"
-                  disabled={isTop}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    reorderStackEntry('item', item.id, 'top');
+              {/* Row Name (Double-click to inline rename) */}
+              {renamingKey === key ? (
+                <input
+                  type="text"
+                  autoFocus
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  onBlur={() => commitRename(row)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitRename(row);
+                    if (e.key === 'Escape') setRenamingKey(null);
                   }}
-                  className="p-0.5 rounded disabled:opacity-25 hover:opacity-80"
-                  style={{ color: 'var(--text-muted)' }}
-                  title="Bring to Top"
-                >
-                  <ChevronsUp size={12} />
-                </button>
-                <button
-                  type="button"
-                  disabled={isTop}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    reorderStackEntry('item', item.id, 'up');
+                  onClick={(e) => e.stopPropagation()}
+                  className="flex-1 min-w-0 text-[11px] font-medium px-1 py-0.5 rounded border outline-none"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--text-main)',
                   }}
-                  className="p-0.5 rounded disabled:opacity-25 hover:opacity-80"
-                  style={{ color: 'var(--text-muted)' }}
-                  title="Move Up"
-                >
-                  <ArrowUp size={12} />
-                </button>
-                <button
-                  type="button"
-                  disabled={isBottom}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    reorderStackEntry('item', item.id, 'down');
+                />
+              ) : (
+                <span
+                  className={`flex-1 min-w-0 text-[11px] truncate ${
+                    row.kind === 'folder' || isActiveSketch ? 'font-semibold' : 'font-medium'
+                  }`}
+                  style={{
+                    color: 'var(--text-main)',
+                    opacity: row.effectiveVisible ? 1 : 0.45,
                   }}
-                  className="p-0.5 rounded disabled:opacity-25 hover:opacity-80"
-                  style={{ color: 'var(--text-muted)' }}
-                  title="Move Down"
                 >
-                  <ArrowDown size={12} />
-                </button>
-                <button
-                  type="button"
-                  disabled={isBottom}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    reorderStackEntry('item', item.id, 'bottom');
-                  }}
-                  className="p-0.5 rounded disabled:opacity-25 hover:opacity-80"
-                  style={{ color: 'var(--text-muted)' }}
-                  title="Send to Bottom"
+                  {getRowLabel(row)}
+                </span>
+              )}
+
+              {/* Subtle Opacity Pill when < 100% */}
+              {ownOpacity < 0.995 && (
+                <span
+                  className="text-[9px] font-mono px-1 rounded shrink-0"
+                  style={{ background: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
                 >
-                  <ChevronsDown size={12} />
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    deleteItem(item.id);
-                  }}
-                  className="p-0.5 rounded hover:text-red-500"
-                  style={{ color: 'var(--text-muted)' }}
-                  title="Delete Item"
-                >
-                  <Trash2 size={12} />
-                </button>
-              </div>
+                  {Math.round(ownOpacity * 100)}%
+                </span>
+              )}
+
+              {/* Lock Toggle (visible if locked or on row hover) */}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (row.kind === 'folder') toggleFolderLock(row.id);
+                  else if (row.kind === 'layer') toggleLayerLock(row.id);
+                  else toggleItemLock(row.id);
+                }}
+                className={`p-0.5 rounded shrink-0 transition-opacity ${
+                  isLockedSelf ? 'opacity-100' : 'opacity-0 group-hover:opacity-65 hover:!opacity-100'
+                }`}
+                style={{ color: isLockedSelf ? 'var(--accent)' : 'var(--text-muted)' }}
+                title={isLockedSelf ? 'Unlock' : 'Lock'}
+              >
+                {isLockedSelf ? <Lock size={11} /> : <Unlock size={11} />}
+              </button>
             </div>
           );
         })}
       </div>
-    </aside>
+
+      {/* Footer Hint */}
+      <div
+        className="text-[10px] pt-1.5 border-t flex items-center justify-between shrink-0"
+        style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+      >
+        <span>Drag to reorder • Right-click row</span>
+        <span className="font-mono">Ctrl+G</span>
+      </div>
+
+      {/* Floating Drag Ghost Chip */}
+      {draggingNodes && dragGhostPos && (
+        <div
+          className="fixed z-[90] pointer-events-none px-2.5 py-1 rounded-xl text-[11px] font-semibold text-white shadow-xl flex items-center gap-1.5"
+          style={{
+            left: dragGhostPos.x + 14,
+            top: dragGhostPos.y - 12,
+            background: 'var(--accent)',
+          }}
+        >
+          <Layers size={11} />
+          <span>
+            {draggingNodes.length > 1 ? `Moving ${draggingNodes.length} layers` : 'Moving layer'}
+          </span>
+        </div>
+      )}
+
+      {/* CSP Right-Click Layer Context Menu */}
+      {contextMenu && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed z-[95] w-44 glass-panel rounded-xl p-1 shadow-2xl border flex flex-col gap-0.5 text-xs"
+          style={{
+            left: Math.min(contextMenu.x, window.innerWidth - 190),
+            top: Math.min(contextMenu.y, window.innerHeight - 230),
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              beginRename(contextMenu.row);
+              setContextMenu(null);
+            }}
+            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-black/5 text-left"
+          >
+            <Pencil size={12} />
+            <span>Rename</span>
+          </button>
+
+          {contextMenu.row.kind !== 'folder' && (
+            <button
+              type="button"
+              onClick={() => {
+                duplicateLayerNode(contextMenu.row.kind, contextMenu.row.id);
+                setContextMenu(null);
+              }}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-black/5 text-left"
+            >
+              <Copy size={12} />
+              <span>Duplicate</span>
+            </button>
+          )}
+
+          {contextMenu.row.kind === 'layer' && (
+            <button
+              type="button"
+              onClick={() => {
+                mergeSketchLayerDown(contextMenu.row.id);
+                setContextMenu(null);
+              }}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-black/5 text-left"
+            >
+              <Merge size={12} />
+              <span>Merge Down</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              const refs =
+                selectedLayerKeys.length > 0
+                  ? selectedLayerKeys
+                      .map(parseNodeKey)
+                      .filter((r): r is LayerNodeRef => Boolean(r))
+                  : [{ kind: contextMenu.row.kind, id: contextMenu.row.id }];
+              groupNodesInFolder(refs);
+              setContextMenu(null);
+            }}
+            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-black/5 text-left"
+          >
+            <FolderPlus size={12} />
+            <span>Group in Folder</span>
+          </button>
+
+          {contextMenu.row.kind === 'folder' && (
+            <button
+              type="button"
+              onClick={() => {
+                ungroupFolder(contextMenu.row.id);
+                setContextMenu(null);
+              }}
+              className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-black/5 text-left"
+            >
+              <Ungroup size={12} />
+              <span>Ungroup Folder</span>
+            </button>
+          )}
+
+          <div className="my-0.5 h-px" style={{ background: 'var(--border-subtle)' }} />
+
+          <button
+            type="button"
+            disabled={contextMenu.row.kind === 'layer' && layers.length <= 1}
+            onClick={() => {
+              handleDeleteNode(contextMenu.row.kind, contextMenu.row.id);
+              setContextMenu(null);
+            }}
+            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-red-500/10 text-red-500 disabled:opacity-35 text-left"
+          >
+            <Trash2 size={12} />
+            <span>Delete</span>
+          </button>
+        </div>
+      )}
+    </div>
   );
 };

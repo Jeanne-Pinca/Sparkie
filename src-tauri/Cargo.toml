@@ -1,6 +1,6 @@
 [package]
 name = "sparkie"
-version = "0.1.1"
+version = "0.1.2"
 description = "Sparkie — Made by an artist; for artists"
 authors = ["Sparkie"]
 edition = "2021"

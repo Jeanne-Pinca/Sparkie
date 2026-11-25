@@ -26,6 +26,7 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
 }) => {
   const cardRef = useRef<HTMLDivElement>(null);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const folders = useCanvasStore((s) => s.folders);
   const tool = useCanvasStore((s) => s.tool);
   const zoom = useCanvasStore((s) => s.viewport.zoom);
   const selectItem = useCanvasStore((s) => s.selectItem);
@@ -33,8 +34,21 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
   const updateItem = useCanvasStore((s) => s.updateItem);
   const moveItems = useCanvasStore((s) => s.moveItems);
   const deleteItem = useCanvasStore((s) => s.deleteItem);
-  const bringToFront = useCanvasStore((s) => s.bringToFront);
   const pushHistory = useCanvasStore((s) => s.pushHistory);
+
+  // Compute inherited opacity & lock from ancestor folders
+  let effectiveOpacity = item.opacity ?? 1;
+  let effectiveLocked = Boolean(item.locked);
+  let currParent = item.parentId ?? null;
+  const visited = new Set<string>();
+  while (currParent && !visited.has(currParent)) {
+    visited.add(currParent);
+    const folder = folders.find((f) => f.id === currParent);
+    if (!folder) break;
+    effectiveOpacity *= folder.opacity ?? 1;
+    if (folder.locked) effectiveLocked = true;
+    currParent = folder.parentId ?? null;
+  }
 
   const isSelected = selectedIds.includes(item.id);
   const isSingleSelected = isSelected && selectedIds.length === 1;
@@ -75,13 +89,14 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
     if (!isSelected) {
       selectItem(item.id);
     }
-    bringToFront(item.id);
+
+    if (effectiveLocked) return;
 
     const allItems = useCanvasStore.getState().items;
     const origins: Record<string, { x: number; y: number }> = {};
     for (const id of currentSelected) {
       const found = allItems.find((it) => it.id === id);
-      if (found) origins[id] = { x: found.x, y: found.y };
+      if (found && !found.locked) origins[id] = { x: found.x, y: found.y };
     }
 
     dragRef.current = {
@@ -99,7 +114,6 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
     if (target.closest('input, textarea, button, label, [data-no-drag="true"]')) {
       e.stopPropagation();
       if (!isSelected) selectItem(item.id);
-      bringToFront(item.id);
       return;
     }
     beginDrag(e);
@@ -220,7 +234,11 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
       onPointerUp={handleDragEnd}
       onPointerCancel={handleDragEnd}
       className={`canvas-card absolute rounded-2xl select-none touch-none transition-shadow ${
-        isDrawingTool ? 'pointer-events-none' : 'cursor-grab active:cursor-grabbing'
+        isDrawingTool
+          ? 'pointer-events-none'
+          : effectiveLocked
+            ? 'pointer-events-auto cursor-default'
+            : 'pointer-events-auto cursor-grab active:cursor-grabbing'
       }`}
       style={{
         left: item.x,
@@ -228,6 +246,7 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
         width: item.width,
         height: item.height,
         zIndex: item.zIndex,
+        opacity: effectiveOpacity,
         transform: item.rotation ? `rotate(${item.rotation}deg)` : undefined,
         outline: isSelected ? '2px solid var(--accent)' : 'none',
         outlineOffset: '2px',

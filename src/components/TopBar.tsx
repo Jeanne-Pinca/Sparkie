@@ -13,6 +13,7 @@ import {
   Undo2,
 } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
+import { useWorkspaceStore } from '../store/useWorkspaceStore';
 import { setWindowAlwaysOnTop } from '../utils/desktop';
 import { SettingsModal } from './SettingsModal';
 import type { WorkspaceTab } from '../types/canvas';
@@ -27,7 +28,7 @@ export const TopBar: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
   const activeTab = useCanvasStore((s) => s.activeTab);
-  const layersPanelOpen = useCanvasStore((s) => s.layersPanelOpen);
+  const layersVisible = useWorkspaceStore((s) => s.panels.layers.visible && !s.zenMode);
   const grayscaleMode = useCanvasStore((s) => s.grayscaleMode);
   const alwaysOnTop = useCanvasStore((s) => s.alwaysOnTop);
   const zoom = useCanvasStore((s) => s.viewport.zoom);
@@ -35,7 +36,7 @@ export const TopBar: React.FC = () => {
   const canRedo = useCanvasStore((s) => s.future.length > 0);
 
   const setActiveTab = useCanvasStore((s) => s.setActiveTab);
-  const toggleLayersPanel = useCanvasStore((s) => s.toggleLayersPanel);
+  const toggleLayersPanel = () => useWorkspaceStore.getState().togglePanelVisible('layers');
   const toggleGrayscale = useCanvasStore((s) => s.toggleGrayscale);
   const setAlwaysOnTop = useCanvasStore((s) => s.setAlwaysOnTop);
   const resetViewport = useCanvasStore((s) => s.resetViewport);
@@ -150,11 +151,11 @@ export const TopBar: React.FC = () => {
               onClick={toggleLayersPanel}
               className="px-2.5 py-1.5 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
               style={{
-                background: layersPanelOpen ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                borderColor: layersPanelOpen ? 'var(--accent)' : 'var(--border-subtle)',
-                color: layersPanelOpen ? 'var(--accent)' : 'var(--text-main)',
+                background: layersVisible ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                borderColor: layersVisible ? 'var(--accent)' : 'var(--border-subtle)',
+                color: layersVisible ? 'var(--accent)' : 'var(--text-main)',
               }}
-              title="Toggle Drawing Layers Panel"
+              title="Toggle Layers Panel (Tab hides all panels)"
             >
               <Layers size={13} />
               <span className="hidden lg:inline">Layers</span>

@@ -1,12 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { InfiniteCanvas } from './components/InfiniteCanvas';
-import { Toolbar } from './components/Toolbar';
-import { BrushSizeSlider } from './components/BrushSizeSlider';
-import { LayersPanel } from './components/LayersPanel';
+import { WorkspaceShell } from './components/WorkspaceShell';
 import { FoldersView } from './components/FoldersView';
 import { BrowserView } from './components/BrowserView';
 import { useCanvasStore } from './store/useCanvasStore';
+import { setActivePressureConfig } from './utils/strokes';
 import { isTauriRuntime, pickBrowserScreenColor, pickScreenColorNative } from './utils/desktop';
 import { getColorName } from './utils/colorNames';
 import type { PaletteItem } from './types/canvas';
@@ -19,10 +18,17 @@ export const App: React.FC = () => {
   const eyedropperTarget = useCanvasStore((s) => s.eyedropperTarget);
   const allowPenToType = useCanvasStore((s) => s.allowPenToType);
   const autoSaveMode = useCanvasStore((s) => s.autoSaveMode);
+  const pressureCurve = useCanvasStore((s) => s.pressureCurve);
+  const pressureAffectsSize = useCanvasStore((s) => s.pressureAffectsSize);
+  const pressureAffectsOpacity = useCanvasStore((s) => s.pressureAffectsOpacity);
   const saveNow = useCanvasStore((s) => s.saveNow);
   const hydrate = useCanvasStore((s) => s.hydrate);
 
   const [penActive, setPenActive] = useState(false);
+
+  useEffect(() => {
+    setActivePressureConfig(pressureCurve, pressureAffectsSize, pressureAffectsOpacity);
+  }, [pressureCurve, pressureAffectsSize, pressureAffectsOpacity]);
 
   useEffect(() => {
     void hydrate();
@@ -167,11 +173,10 @@ export const App: React.FC = () => {
       <TopBar />
       {activeTab === 'folders' && <FoldersView />}
       {activeTab === 'browser' && <BrowserView />}
-      <div className={activeTab === 'canvas' ? 'flex-1 flex relative overflow-hidden' : 'hidden'}>
-        <InfiniteCanvas />
-        <BrushSizeSlider />
-        <LayersPanel />
-        <Toolbar />
+      <div className={activeTab === 'canvas' ? 'flex-1 flex relative overflow-hidden min-h-0' : 'hidden'}>
+        <WorkspaceShell>
+          <InfiniteCanvas />
+        </WorkspaceShell>
       </div>
 
       {toast && (

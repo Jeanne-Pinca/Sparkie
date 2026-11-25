@@ -1,5 +1,13 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { CanvasItem, Layer, StrokeItem, ThemeName, Viewport } from '../types/canvas';
+import type {
+  CanvasItem,
+  Layer,
+  LayerFolder,
+  SparkieBrushPreset,
+  StrokeItem,
+  ThemeName,
+  Viewport,
+} from '../types/canvas';
 
 export interface BoardRecord {
   id: string;
@@ -7,9 +15,14 @@ export interface BoardRecord {
   items: CanvasItem[];
   strokes: StrokeItem[];
   layers?: Layer[];
+  folders?: LayerFolder[];
+  savedBrushPresets?: SparkieBrushPreset[];
   viewport: Viewport;
   theme: ThemeName;
   stabilization?: number;
+  pressureCurve?: [number, number, number, number];
+  pressureAffectsSize?: boolean;
+  pressureAffectsOpacity?: boolean;
   showDotGrid?: boolean;
   showBrushCursor?: boolean;
   allowPenToType?: boolean;

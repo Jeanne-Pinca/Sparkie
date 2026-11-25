@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eraser, Minus, PaintBucket, Plus, SquareDashed, X } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { ImageCard } from './ImageCard';
@@ -8,12 +8,16 @@ import { SwatchCard } from './SwatchCard';
 import { TextCard } from './TextCard';
 import {
   drawBallpointSegment,
+  drawDenseSketchSegment,
   drawEraserSegment,
+  drawOilBrushSegment,
   drawPencilSegment,
   drawSoftBrushSegment,
   getBrushCursorDiameter,
   hitTestStroke,
+  mixOilPaintColor,
   preloadStampImage,
+  registerStampCanvas,
   renderStroke,
 } from '../utils/strokes';
 import {
@@ -24,9 +28,23 @@ import {
 } from '../utils/selection';
 import { sampleSparkiePixel } from '../utils/canvasSampler';
 import { getColorName } from '../utils/colorNames';
-import type { BrushType, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
+import { buildFlattenedLayerTree } from '../utils/layerTree';
+import {
+  createLiquifySession,
+  stepLiquifySession,
+  type LiquifySession,
+} from '../utils/liquify';
+import type { BrushType, CanvasItem, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
 
-const BRUSH_TOOLS: BrushType[] = ['fountain', 'highlighter', 'dotted', 'pencil', 'soft'];
+const BRUSH_TOOLS: BrushType[] = [
+  'fountain',
+  'pencil',
+  'denseSketch',
+  'soft',
+  'oil',
+  'highlighter',
+  'dotted',
+];
 
 function isBrushTool(tool: string): tool is BrushType {
   return BRUSH_TOOLS.includes(tool as BrushType);
@@ -40,9 +58,25 @@ export const InfiniteCanvas: React.FC = () => {
   const staticCanvasRef = useRef<HTMLCanvasElement>(null);
   const backStaticCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
-  // CSP-style Per-Layer Pixel Cache: each layer keeps its own rasterized pixel buffer
-  // so lifting your pen only stamps the 1 new stroke (O(1) ~0.2ms) instead of redrawing all past strokes!
+  // CSP-style Per-Layer Pixel Cache + O(1) Undo/Redo Bitmap Ring Buffer
   const layerCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const layerDomRefs = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const layerSigRef = useRef<Map<string, string>>(new Map());
+  const layerUndoCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
+  const liquifyRef = useRef<{
+    layerId: string;
+    session: LiquifySession;
+    lastPx: number;
+    lastPy: number;
+    pendingPx: number;
+    pendingPy: number;
+    rafId: number | null;
+    dirtyMinX: number;
+    dirtyMinY: number;
+    dirtyMaxX: number;
+    dirtyMaxY: number;
+    moved: boolean;
+  } | null>(null);
   const cacheMetaRef = useRef<{
     strokeCount: number;
     lastStrokeId: string | null;
@@ -55,15 +89,27 @@ export const InfiniteCanvas: React.FC = () => {
   const items = useCanvasStore((s) => s.items);
   const strokes = useCanvasStore((s) => s.strokes);
   const layers = useCanvasStore((s) => s.layers);
+  const folders = useCanvasStore((s) => s.folders);
   const activeLayerId = useCanvasStore((s) => s.activeLayerId);
   const tool = useCanvasStore((s) => s.tool);
   const brushColor = useCanvasStore((s) => s.brushColor);
+  const secondaryColor = useCanvasStore((s) => s.secondaryColor);
   const brushSize = useCanvasStore((s) => s.brushSize);
   const brushOpacity = useCanvasStore((s) => s.brushOpacity);
+  const brushDensity = useCanvasStore((s) => s.brushDensity);
   const brushHardness = useCanvasStore((s) => s.brushHardness);
+  const brushTexture = useCanvasStore((s) => s.brushTexture);
+  const oilPaintAmount = useCanvasStore((s) => s.oilPaintAmount);
+  const oilColorStretch = useCanvasStore((s) => s.oilColorStretch);
+  const subColorMix = useCanvasStore((s) => s.subColorMix);
   const isTransparentColor = useCanvasStore((s) => s.isTransparentColor);
   const eraserMode = useCanvasStore((s) => s.eraserMode);
   const lassoMode = useCanvasStore((s) => s.lassoMode);
+  const liquifyMode = useCanvasStore((s) => s.liquifyMode);
+  const liquifySize = useCanvasStore((s) => s.liquifySize);
+  const liquifyStrength = useCanvasStore((s) => s.liquifyStrength);
+  const liquifyOpacity = useCanvasStore((s) => s.liquifyOpacity);
+  const canvasFlippedX = useCanvasStore((s) => s.canvasFlippedX);
   const selectionRegion = useCanvasStore((s) => s.selectionRegion);
   const stabilization = useCanvasStore((s) => s.stabilization);
   const showDotGrid = useCanvasStore((s) => s.showDotGrid);
@@ -86,6 +132,9 @@ export const InfiniteCanvas: React.FC = () => {
   const setBrushSize = useCanvasStore((s) => s.setBrushSize);
   const setTool = useCanvasStore((s) => s.setTool);
   const setLassoMode = useCanvasStore((s) => s.setLassoMode);
+  const toggleCanvasFlip = useCanvasStore((s) => s.toggleCanvasFlip);
+  const commitLiquifyRegion = useCanvasStore((s) => s.commitLiquifyRegion);
+  const patchStrokeStampUrl = useCanvasStore((s) => s.patchStrokeStampUrl);
   const applyLassoPolygon = useCanvasStore((s) => s.applyLassoPolygon);
   const setSelectionRegion = useCanvasStore((s) => s.setSelectionRegion);
   const commitSelectionPixelMove = useCanvasStore((s) => s.commitSelectionPixelMove);
@@ -135,10 +184,19 @@ export const InfiniteCanvas: React.FC = () => {
 
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const isPanningRef = useRef(false);
+  const isZoomingRef = useRef(false);
+  const zoomBaseViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
+  const zoomDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const panOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const activeStrokeRef = useRef<StrokeItem | null>(null);
   const isStrokeErasingRef = useRef(false);
   const lastPressureRef = useRef<number>(0.5);
+  const oilMixRef = useRef<{
+    pixels: Uint8ClampedArray;
+    width: number;
+    height: number;
+    carry: [number, number, number] | null;
+  } | null>(null);
   const canvasRectRef = useRef<{ left: number; top: number; width: number; height: number; dpr: number }>({
     left: 0,
     top: 0,
@@ -153,22 +211,25 @@ export const InfiniteCanvas: React.FC = () => {
     !altPressed &&
     !resizingBrush &&
     !eyedropperTarget &&
-    (isBrushTool(tool) || tool === 'eraser');
+    (isBrushTool(tool) || tool === 'eraser' || tool === 'liquify');
   const circleDiameterPx = showBrushCircle
-    ? Math.max(6, getBrushCursorDiameter(tool as BrushType | 'eraser', brushSize) * viewport.zoom)
+    ? tool === 'liquify'
+      ? Math.max(12, liquifySize * viewport.zoom)
+      : Math.max(6, getBrushCursorDiameter(tool as BrushType | 'eraser', brushSize) * viewport.zoom)
     : 0;
 
   const screenToWorld = useCallback(
     (clientX: number, clientY: number) => {
-      const { left, top } = canvasRectRef.current;
-      const sx = clientX - left;
+      const { left, top, width } = canvasRectRef.current;
+      let sx = clientX - left;
+      if (canvasFlippedX) sx = width - sx;
       const sy = clientY - top;
       return {
         x: (sx - viewport.x) / viewport.zoom,
         y: (sy - viewport.y) / viewport.zoom,
       };
     },
-    [viewport]
+    [viewport, canvasFlippedX]
   );
 
   const syncCanvasSize = useCallback((canvas: HTMLCanvasElement | null) => {
@@ -188,41 +249,99 @@ export const InfiniteCanvas: React.FC = () => {
     return { rect, dpr };
   }, []);
 
-  // Helper to composite all visible cached layer bitmaps onto front (above cards) or back (behind cards) canvases!
+  // Flattened CSP tree sorted bottom-to-top for true arbitrary interleaving of sketch layers & board items!
+  const flattenedRenderTree = useMemo(
+    () =>
+      buildFlattenedLayerTree(layers, folders, items, false).sort(
+        (a, b) => a.effectiveZ - b.effectiveZ
+      ),
+    [layers, folders, items]
+  );
+
+  const renderGroups = useMemo(() => {
+    type Group =
+      | { kind: 'layer'; layerId: string; z: number; opacity: number }
+      | { kind: 'items'; key: string; z: number; items: CanvasItem[] };
+    const groups: Group[] = [];
+    for (const row of flattenedRenderTree) {
+      if (!row.effectiveVisible || row.effectiveOpacity <= 0) continue;
+      if (row.kind === 'layer') {
+        groups.push({
+          kind: 'layer',
+          layerId: row.id,
+          z: row.effectiveZ,
+          opacity: row.effectiveOpacity,
+        });
+      } else if (row.kind === 'item') {
+        const prev = groups[groups.length - 1];
+        if (prev && prev.kind === 'items') {
+          prev.items.push(row.data as CanvasItem);
+          prev.z = Math.max(prev.z, row.effectiveZ);
+        } else {
+          groups.push({
+            kind: 'items',
+            key: `items-run-${row.id}`,
+            z: row.effectiveZ,
+            items: [row.data as CanvasItem],
+          });
+        }
+      }
+    }
+    return groups;
+  }, [flattenedRenderTree]);
+
+  const activeLayerRow = useMemo(
+    () => flattenedRenderTree.find((r) => r.kind === 'layer' && r.id === activeLayerId) ?? null,
+    [flattenedRenderTree, activeLayerId]
+  );
+
+  // Composite cached layer bitmaps directly onto each visible sketch layer's DOM canvas
+  // AND onto staticCanvasRef (hidden composite used by Alt eyedropper sampler)
   const compositeVisibleLayers = useCallback(() => {
     const front = staticCanvasRef.current;
-    const back = backStaticCanvasRef.current;
     if (!front) return;
     const fCtx = front.getContext('2d');
-    const bCtx = back?.getContext('2d');
     if (!fCtx) return;
 
     fCtx.setTransform(1, 0, 0, 1, 0, 0);
     fCtx.clearRect(0, 0, front.width, front.height);
-    if (back && bCtx) {
-      bCtx.setTransform(1, 0, 0, 1, 0, 0);
-      bCtx.clearRect(0, 0, back.width, back.height);
-    }
 
-    const visibleItems = items.filter((it) => it.visible !== false);
-    const maxItemZ = visibleItems.reduce((acc, it) => Math.max(acc, it.zIndex), 0);
+    for (const row of flattenedRenderTree) {
+      if (row.kind !== 'layer') continue;
+      const domCanvas = layerDomRefs.current.get(row.id);
+      if (domCanvas) {
+        if (domCanvas.width !== front.width || domCanvas.height !== front.height) {
+          domCanvas.width = front.width;
+          domCanvas.height = front.height;
+          domCanvas.style.width = front.style.width;
+          domCanvas.style.height = front.style.height;
+        }
+        const dCtx = domCanvas.getContext('2d');
+        if (dCtx) {
+          dCtx.setTransform(1, 0, 0, 1, 0, 0);
+          dCtx.clearRect(0, 0, domCanvas.width, domCanvas.height);
+          if (row.effectiveVisible && row.effectiveOpacity > 0) {
+            const lc = layerCacheRef.current.get(row.id);
+            if (lc) {
+              dCtx.save();
+              dCtx.globalAlpha = row.effectiveOpacity;
+              dCtx.drawImage(lc, 0, 0);
+              dCtx.restore();
+            }
+          }
+        }
+      }
 
-    // Sort drawing layers bottom-to-top by zIndex
-    const sortedLayers = [...layers].sort((a, b) => a.zIndex - b.zIndex);
-
-    for (const layer of sortedLayers) {
-      if (!layer.visible || layer.opacity <= 0) continue;
-      const lc = layerCacheRef.current.get(layer.id);
+      if (!row.effectiveVisible || row.effectiveOpacity <= 0) continue;
+      const lc = layerCacheRef.current.get(row.id);
       if (!lc) continue;
-      // Layers with zIndex < maxItemZ sit behind cards; layers >= maxItemZ sit on top of cards!
-      const targetCtx = bCtx && visibleItems.length > 0 && layer.zIndex < maxItemZ ? bCtx : fCtx;
-      targetCtx.save();
-      targetCtx.setTransform(1, 0, 0, 1, 0, 0);
-      targetCtx.globalAlpha = layer.opacity;
-      targetCtx.drawImage(lc, 0, 0);
-      targetCtx.restore();
+      fCtx.save();
+      fCtx.setTransform(1, 0, 0, 1, 0, 0);
+      fCtx.globalAlpha = row.effectiveOpacity;
+      fCtx.drawImage(lc, 0, 0);
+      fCtx.restore();
     }
-  }, [layers, items]);
+  }, [flattenedRenderTree]);
 
   // CSP-style Per-Layer Pixel-Cached Static Renderer:
   // - Skips heavy rebuilds while actively panning (GPU translate3d handles 144fps pan!)
@@ -230,7 +349,7 @@ export const InfiniteCanvas: React.FC = () => {
   // - On layer opacity/visibility change: zero stroke redraws, just re-composites cached layer bitmaps!
   // - On zoom/pan-end/undo/resize: cleanly rebuilds the pixel caches at crisp resolution.
   const redrawStatic = useCallback(() => {
-    if (isPanningRef.current) return;
+    if (isPanningRef.current || isZoomingRef.current) return;
 
     const canvas = staticCanvasRef.current;
     const sized = syncCanvasSize(canvas);
@@ -238,10 +357,14 @@ export const InfiniteCanvas: React.FC = () => {
     syncCanvasSize(backStaticCanvasRef.current);
     syncCanvasSize(liveCanvasRef.current);
 
-    // Reset any temporary GPU pan offset
+    // Reset any temporary GPU pan/zoom transform on all layer canvases
     canvas.style.transform = '';
     if (backStaticCanvasRef.current) backStaticCanvasRef.current.style.transform = '';
+    for (const domC of layerDomRefs.current.values()) {
+      domC.style.transform = '';
+    }
     panOffsetRef.current = { dx: 0, dy: 0 };
+    zoomBaseViewportRef.current = { x: viewport.x, y: viewport.y, zoom: viewport.zoom };
 
     const fallbackLayerId = layers[0]?.id ?? 'layer-1';
     const vpKey = `${viewport.x.toFixed(2)},${viewport.y.toFixed(2)},${viewport.zoom.toFixed(4)}`;
@@ -260,6 +383,21 @@ export const InfiniteCanvas: React.FC = () => {
       return lc;
     };
 
+    const saveUndoSnapshot = (layerId: string, sig: string, srcCanvas: HTMLCanvasElement) => {
+      const snapKey = `${vpKey}|${layerId}|${sig}`;
+      if (layerUndoCacheRef.current.has(snapKey)) return;
+      if (layerUndoCacheRef.current.size >= 14) {
+        const oldest = layerUndoCacheRef.current.keys().next().value;
+        if (oldest) layerUndoCacheRef.current.delete(oldest);
+      }
+      const copy = document.createElement('canvas');
+      copy.width = srcCanvas.width;
+      copy.height = srcCanvas.height;
+      const cCtx = copy.getContext('2d');
+      if (cCtx) cCtx.drawImage(srcCanvas, 0, 0);
+      layerUndoCacheRef.current.set(snapKey, copy);
+    };
+
     const isSameGeometry =
       meta.vpKey === vpKey && meta.width === canvas.width && meta.height === canvas.height;
     const prevLast = strokes.length >= 2 ? strokes[strokes.length - 2].id : null;
@@ -276,6 +414,10 @@ export const InfiniteCanvas: React.FC = () => {
       const newest = strokes[strokes.length - 1];
       const targetLayerId = newest.layerId ?? fallbackLayerId;
       const lc = getLayerCanvas(targetLayerId);
+      // Save pre-stroke bitmap snapshot so Ctrl+Z is an instant 0.2ms O(1) blit!
+      const prevSig = layerSigRef.current.get(targetLayerId) ?? '0:';
+      saveUndoSnapshot(targetLayerId, prevSig, lc);
+
       const lCtx = lc.getContext('2d');
       if (lCtx) {
         lCtx.save();
@@ -285,28 +427,57 @@ export const InfiniteCanvas: React.FC = () => {
         renderStroke(lCtx, newest, true);
         lCtx.restore();
       }
+      const layerStrokes = strokes.filter((st) => (st.layerId ?? fallbackLayerId) === targetLayerId);
+      const nextSig = `${layerStrokes.length}:${newest.id}`;
+      layerSigRef.current.set(targetLayerId, nextSig);
+      saveUndoSnapshot(targetLayerId, nextSig, lc);
     } else if (!isNoStrokeChange) {
+      if (!isSameGeometry) {
+        layerSigRef.current.clear();
+        layerUndoCacheRef.current.clear();
+      }
+
       for (const layer of layers) {
+        const layerStrokes = strokes.filter((st) => (st.layerId ?? fallbackLayerId) === layer.id);
+        const sig = `${layerStrokes.length}:${layerStrokes.length > 0 ? layerStrokes[layerStrokes.length - 1].id : ''}`;
+
+        // Skip layers that didn't change on Undo/Redo!
+        if (isSameGeometry && layerSigRef.current.get(layer.id) === sig) {
+          continue;
+        }
+
         const lc = getLayerCanvas(layer.id);
         const lCtx = lc.getContext('2d');
         if (!lCtx) continue;
+
+        // Instant O(1) Undo/Redo restore from bitmap snapshot cache!
+        const cachedSnap = layerUndoCacheRef.current.get(`${vpKey}|${layer.id}|${sig}`);
+        if (cachedSnap && cachedSnap.width === lc.width && cachedSnap.height === lc.height) {
+          lCtx.setTransform(1, 0, 0, 1, 0, 0);
+          lCtx.clearRect(0, 0, lc.width, lc.height);
+          lCtx.drawImage(cachedSnap, 0, 0);
+          layerSigRef.current.set(layer.id, sig);
+          continue;
+        }
+
         lCtx.setTransform(sized.dpr, 0, 0, sized.dpr, 0, 0);
         lCtx.clearRect(0, 0, sized.rect.width, sized.rect.height);
 
-        const layerStrokes = strokes.filter((st) => (st.layerId ?? fallbackLayerId) === layer.id);
-        if (layerStrokes.length === 0) continue;
-
-        lCtx.save();
-        lCtx.translate(viewport.x, viewport.y);
-        lCtx.scale(viewport.zoom, viewport.zoom);
-        for (const stroke of layerStrokes) {
-          renderStroke(lCtx, stroke, true, () => {
-            // Re-render once async stamp image finishes decoding after reload
-            cacheMetaRef.current.strokeCount = -1;
-            redrawStatic();
-          });
+        if (layerStrokes.length > 0) {
+          lCtx.save();
+          lCtx.translate(viewport.x, viewport.y);
+          lCtx.scale(viewport.zoom, viewport.zoom);
+          for (const stroke of layerStrokes) {
+            renderStroke(lCtx, stroke, true, () => {
+              cacheMetaRef.current.strokeCount = -1;
+              layerSigRef.current.delete(layer.id);
+              redrawStaticRef.current();
+            });
+          }
+          lCtx.restore();
         }
-        lCtx.restore();
+        layerSigRef.current.set(layer.id, sig);
+        saveUndoSnapshot(layer.id, sig, lc);
       }
     }
 
@@ -329,6 +500,21 @@ export const InfiniteCanvas: React.FC = () => {
       }
     }
   }, [strokes, layers, viewport, syncCanvasSize, compositeVisibleLayers]);
+
+  // Keep canvas crisp whenever workspace docks resize or Tab toggles Zen Mode
+  // Always keep a ref to the latest redrawStatic (with latest viewport) for debounced GPU zoom settle
+  const redrawStaticRef = useRef(redrawStatic);
+  redrawStaticRef.current = redrawStatic;
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      redrawStatic();
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [redrawStatic]);
 
   // Clear live canvas
   const clearLiveCanvas = useCallback(() => {
@@ -501,6 +687,12 @@ export const InfiniteCanvas: React.FC = () => {
         }
       }
 
+      if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        toggleCanvasFlip();
+        return;
+      }
+
       if (e.key === 'Escape') {
         setQuickBrushMenu(null);
       }
@@ -543,6 +735,29 @@ export const InfiniteCanvas: React.FC = () => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !inInput) {
         e.preventDefault();
         selectAll();
+      }
+
+      // CSP / Figma Zoom Shortcuts: Ctrl + / Ctrl = (Zoom In), Ctrl - (Zoom Out), Ctrl 0 (Reset 100%)
+      if (e.ctrlKey || e.metaKey) {
+        if (e.key === '+' || e.key === '=' || e.code === 'NumpadAdd') {
+          e.preventDefault();
+          const r = canvasRectRef.current;
+          applyGpuZoom(r.width / 2, r.height / 2, 1.18);
+          return;
+        }
+        if (e.key === '-' || e.key === '_' || e.code === 'NumpadSubtract') {
+          e.preventDefault();
+          const r = canvasRectRef.current;
+          applyGpuZoom(r.width / 2, r.height / 2, 1 / 1.18);
+          return;
+        }
+        if (e.key === '0' || e.code === 'Numpad0') {
+          e.preventDefault();
+          const r = canvasRectRef.current;
+          const cur = useCanvasStore.getState().viewport;
+          applyGpuZoom(r.width / 2, r.height / 2, 1 / cur.zoom);
+          return;
+        }
       }
     };
 
@@ -614,6 +829,43 @@ export const InfiniteCanvas: React.FC = () => {
   }, [placeImageFile, showToast, deleteSelected, selectAll]);
 
   // Smooth zoom toward cursor (or Ctrl+Alt+Wheel to quickly change brush size!)
+  // 144fps GPU-accelerated Zoom (zero CPU stroke redraw while zooming; crisp rasterize 140ms after settling!)
+  const applyGpuZoom = useCallback(
+    (anchorX: number, anchorY: number, zoomFactor: number) => {
+      const cur = useCanvasStore.getState().viewport;
+      const nextZoom = Math.min(4, Math.max(0.2, cur.zoom * zoomFactor));
+      const worldX = (anchorX - cur.x) / cur.zoom;
+      const worldY = (anchorY - cur.y) / cur.zoom;
+      const nextVp = {
+        zoom: nextZoom,
+        x: anchorX - worldX * nextZoom,
+        y: anchorY - worldY * nextZoom,
+      };
+
+      isZoomingRef.current = true;
+      const base = zoomBaseViewportRef.current ?? cur;
+      const scale = nextVp.zoom / base.zoom;
+      const tx = nextVp.x - base.x * scale;
+      const ty = nextVp.y - base.y * scale;
+      const gpuMatrix = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+
+      for (const domC of layerDomRefs.current.values()) {
+        domC.style.transformOrigin = '0 0';
+        domC.style.transform = gpuMatrix;
+      }
+
+      setViewport(nextVp);
+
+      if (zoomDebounceRef.current) clearTimeout(zoomDebounceRef.current);
+      zoomDebounceRef.current = setTimeout(() => {
+        isZoomingRef.current = false;
+        zoomDebounceRef.current = null;
+        redrawStaticRef.current();
+      }, 240);
+    },
+    [setViewport]
+  );
+
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
     if (e.ctrlKey && e.altKey) {
@@ -624,19 +876,10 @@ export const InfiniteCanvas: React.FC = () => {
     const rect = containerRef.current?.getBoundingClientRect();
     if (!rect) return;
 
-    const mouseX = e.clientX - rect.left;
+    const mouseX = canvasFlippedX ? rect.width - (e.clientX - rect.left) : e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
-    const zoomFactor = e.deltaY < 0 ? 1.09 : 0.92;
-    const nextZoom = Math.min(3.5, Math.max(0.25, viewport.zoom * zoomFactor));
-
-    const worldX = (mouseX - viewport.x) / viewport.zoom;
-    const worldY = (mouseY - viewport.y) / viewport.zoom;
-
-    setViewport({
-      zoom: nextZoom,
-      x: mouseX - worldX * nextZoom,
-      y: mouseY - worldY * nextZoom,
-    });
+    const zoomFactor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+    applyGpuZoom(mouseX, mouseY, zoomFactor);
   };
 
   // Update the CSP-style brush circle cursor directly via DOM transform (0 React re-renders!)
@@ -849,6 +1092,80 @@ export const InfiniteCanvas: React.FC = () => {
       return;
     }
 
+    if (tool === 'liquify') {
+      if (activeLayerRow?.effectiveLocked) {
+        showToast('Active sketch layer is locked');
+        return;
+      }
+      if (activeLayerRow && !activeLayerRow.effectiveVisible) {
+        showToast('Active sketch layer is hidden');
+        return;
+      }
+      const lc = layerCacheRef.current.get(activeLayerId);
+      const lCtx = lc?.getContext('2d', { willReadFrequently: true });
+      if (!lc || !lCtx || lc.width === 0 || lc.height === 0) return;
+      e.preventDefault();
+      selectItem(null);
+
+      const { dpr } = canvasRectRef.current;
+      const px = (world.x * viewport.zoom + viewport.x) * dpr;
+      const py = (world.y * viewport.zoom + viewport.y) * dpr;
+      const imgData = lCtx.getImageData(0, 0, lc.width, lc.height);
+      const session = createLiquifySession(imgData);
+
+      liquifyRef.current = {
+        layerId: activeLayerId,
+        session,
+        lastPx: px,
+        lastPy: py,
+        pendingPx: px,
+        pendingPy: py,
+        rafId: null,
+        dirtyMinX: lc.width,
+        dirtyMinY: lc.height,
+        dirtyMaxX: 0,
+        dirtyMaxY: 0,
+        moved: false,
+      };
+
+      // For Expand / Pinch, apply an immediate initial gentle pulse on click
+      if (liquifyMode !== 'push') {
+        const radiusPx = (liquifySize * viewport.zoom * dpr) / 2;
+        const box = stepLiquifySession(
+          session,
+          px,
+          py,
+          0,
+          0,
+          radiusPx,
+          liquifyStrength,
+          liquifyMode,
+          liquifyOpacity
+        );
+        if (box) {
+          liquifyRef.current.dirtyMinX = box.minX;
+          liquifyRef.current.dirtyMinY = box.minY;
+          liquifyRef.current.dirtyMaxX = box.maxX;
+          liquifyRef.current.dirtyMaxY = box.maxY;
+          liquifyRef.current.moved = true;
+          const domC = layerDomRefs.current.get(activeLayerId);
+          domC
+            ?.getContext('2d')
+            ?.putImageData(
+              session.outImgData,
+              0,
+              0,
+              box.minX,
+              box.minY,
+              box.maxX - box.minX + 1,
+              box.maxY - box.minY + 1
+            );
+        }
+      }
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+
     if (tool === 'lasso') {
       e.preventDefault();
       selectItem(null);
@@ -882,6 +1199,14 @@ export const InfiniteCanvas: React.FC = () => {
     }
 
     if (isBrushTool(tool)) {
+      if (activeLayerRow?.effectiveLocked) {
+        showToast('Active sketch layer is locked');
+        return;
+      }
+      if (activeLayerRow && !activeLayerRow.effectiveVisible) {
+        showToast('Active sketch layer is hidden');
+        return;
+      }
       e.preventDefault();
       selectItem(null);
       clearLiveCanvas();
@@ -890,6 +1215,54 @@ export const InfiniteCanvas: React.FC = () => {
       lastPressureRef.current = initialPressure;
 
       const point: StrokePoint = [world.x, world.y, initialPressure];
+      const usesWetMix = !isTransparentColor && (tool === 'oil' || tool === 'denseSketch');
+      let initialOilColors: string[] | undefined;
+
+      // CSP Wet Color Mixing (Impasto Oil & Dense Sketch):
+      // snapshot the active layer's pixels ONCE into RAM for zero-lag wet-color mixing!
+      if (usesWetMix) {
+        const lc = layerCacheRef.current.get(activeLayerId);
+        const lCtx = lc?.getContext('2d', { willReadFrequently: true });
+        if (lc && lCtx && lc.width > 0 && lc.height > 0) {
+          const imgData = lCtx.getImageData(0, 0, lc.width, lc.height);
+          const { dpr } = canvasRectRef.current;
+          const sx = Math.round((world.x * viewport.zoom + viewport.x) * dpr);
+          const sy = Math.round((world.y * viewport.zoom + viewport.y) * dpr);
+          let under: [number, number, number, number] | null = null;
+          if (sx >= 0 && sx < lc.width && sy >= 0 && sy < lc.height) {
+            const idx = (sy * lc.width + sx) * 4;
+            under = [
+              imgData.data[idx],
+              imgData.data[idx + 1],
+              imgData.data[idx + 2],
+              imgData.data[idx + 3],
+            ];
+          }
+          const mixed = mixOilPaintColor(
+            brushColor,
+            null,
+            under,
+            oilPaintAmount,
+            oilColorStretch,
+            initialPressure,
+            secondaryColor,
+            subColorMix
+          );
+          oilMixRef.current = {
+            pixels: imgData.data,
+            width: lc.width,
+            height: lc.height,
+            carry: mixed.nextCarry,
+          };
+          initialOilColors = [mixed.hex ?? brushColor];
+        } else {
+          oilMixRef.current = null;
+          initialOilColors = [brushColor];
+        }
+      } else {
+        oilMixRef.current = null;
+      }
+
       activeStrokeRef.current = {
         id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         layerId: activeLayerId,
@@ -897,7 +1270,13 @@ export const InfiniteCanvas: React.FC = () => {
         color: brushColor,
         size: brushSize,
         opacity: brushOpacity,
-        hardness: tool === 'soft' ? brushHardness : undefined,
+        density: brushDensity,
+        hardness: tool === 'soft' || tool === 'denseSketch' ? brushHardness : undefined,
+        textureGrain: tool === 'oil' || tool === 'denseSketch' ? brushTexture : undefined,
+        paintAmount: usesWetMix ? oilPaintAmount : undefined,
+        colorStretch: usesWetMix ? oilColorStretch : undefined,
+        subColorMix: usesWetMix ? subColorMix : undefined,
+        oilColors: initialOilColors,
         clipRegion: selectionRegion.length > 0 ? selectionRegion : undefined,
         points: [point],
         isPen,
@@ -966,18 +1345,99 @@ export const InfiniteCanvas: React.FC = () => {
       const dx = e.clientX - panRef.current.startX;
       const dy = e.clientY - panRef.current.startY;
       panOffsetRef.current = { dx, dy };
-      // Shift both static canvases on the GPU with zero CPU redraw during pan!
+      // Shift all layer canvases on the GPU with zero CPU redraw during pan!
       if (staticCanvasRef.current) {
         staticCanvasRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
       }
       if (backStaticCanvasRef.current) {
         backStaticCanvasRef.current.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
       }
+      for (const domC of layerDomRefs.current.values()) {
+        domC.style.transform = `translate3d(${dx}px, ${dy}px, 0)`;
+      }
       setViewport({
         ...viewport,
         x: panRef.current.origX + dx,
         y: panRef.current.origY + dy,
       });
+      return;
+    }
+
+    if (liquifyRef.current) {
+      e.stopPropagation();
+      const liq = liquifyRef.current;
+      const world = screenToWorld(e.clientX, e.clientY);
+      const { dpr } = canvasRectRef.current;
+      liq.pendingPx = (world.x * viewport.zoom + viewport.x) * dpr;
+      liq.pendingPy = (world.y * viewport.zoom + viewport.y) * dpr;
+
+      // Batch Liquify warps strictly to 1 per animation frame (eliminates 240Hz XP-Pen event backlog!)
+      if (liq.rafId === null) {
+        liq.rafId = requestAnimationFrame(() => {
+          liq.rafId = null;
+          if (!liquifyRef.current) return;
+          const totalDx = liq.pendingPx - liq.lastPx;
+          const totalDy = liq.pendingPy - liq.lastPy;
+          const dist = Math.hypot(totalDx, totalDy);
+          if (dist < 1.5 && liquifyMode === 'push') return;
+
+          const radiusPx = (liquifySize * viewport.zoom * dpr) / 2;
+          const stepSize = Math.max(4, radiusPx * 0.35);
+          const steps = Math.max(1, Math.min(3, Math.ceil(dist / stepSize)));
+          const stepDx = totalDx / steps;
+          const stepDy = totalDy / steps;
+
+          let bMinX = liq.session.width;
+          let bMinY = liq.session.height;
+          let bMaxX = 0;
+          let bMaxY = 0;
+
+          for (let s = 1; s <= steps; s++) {
+            const cx = liq.lastPx + stepDx * s;
+            const cy = liq.lastPy + stepDy * s;
+            const box = stepLiquifySession(
+              liq.session,
+              cx,
+              cy,
+              stepDx,
+              stepDy,
+              radiusPx,
+              liquifyStrength,
+              liquifyMode,
+              liquifyOpacity
+            );
+            if (box) {
+              bMinX = Math.min(bMinX, box.minX);
+              bMinY = Math.min(bMinY, box.minY);
+              bMaxX = Math.max(bMaxX, box.maxX);
+              bMaxY = Math.max(bMaxY, box.maxY);
+              liq.dirtyMinX = Math.min(liq.dirtyMinX, box.minX);
+              liq.dirtyMinY = Math.min(liq.dirtyMinY, box.minY);
+              liq.dirtyMaxX = Math.max(liq.dirtyMaxX, box.maxX);
+              liq.dirtyMaxY = Math.max(liq.dirtyMaxY, box.maxY);
+              liq.moved = true;
+            }
+          }
+
+          liq.lastPx = liq.pendingPx;
+          liq.lastPy = liq.pendingPy;
+
+          if (bMaxX >= bMinX && bMaxY >= bMinY) {
+            const domC = layerDomRefs.current.get(liq.layerId);
+            domC
+              ?.getContext('2d')
+              ?.putImageData(
+                liq.session.outImgData,
+                0,
+                0,
+                bMinX,
+                bMinY,
+                bMaxX - bMinX + 1,
+                bMaxY - bMinY + 1
+              );
+          }
+        });
+      }
       return;
     }
 
@@ -1053,13 +1513,48 @@ export const InfiniteCanvas: React.FC = () => {
           lastPressureRef.current = pressure;
         }
         pts.push([wx, wy, pressure]);
+
+        // Live CSP Wet-Color Mixing from RAM pixel snapshot (zero GPU stall!)
+        if (
+          (stroke.brush === 'oil' || stroke.brush === 'denseSketch') &&
+          !stroke.isEraser &&
+          stroke.oilColors
+        ) {
+          const om = oilMixRef.current;
+          let under: [number, number, number, number] | null = null;
+          if (om) {
+            const { dpr } = canvasRectRef.current;
+            const sx = Math.round((wx * viewport.zoom + viewport.x) * dpr);
+            const sy = Math.round((wy * viewport.zoom + viewport.y) * dpr);
+            if (sx >= 0 && sx < om.width && sy >= 0 && sy < om.height) {
+              const idx = (sy * om.width + sx) * 4;
+              under = [om.pixels[idx], om.pixels[idx + 1], om.pixels[idx + 2], om.pixels[idx + 3]];
+            }
+            const mixed = mixOilPaintColor(
+              stroke.color,
+              om.carry,
+              under,
+              stroke.paintAmount ?? 0.8,
+              stroke.colorStretch ?? 0.2,
+              pressure,
+              secondaryColor,
+              stroke.subColorMix ?? 0
+            );
+            om.carry = mixed.nextCarry;
+            stroke.oilColors.push(
+              mixed.hex ?? stroke.oilColors[stroke.oilColors.length - 1] ?? stroke.color
+            );
+          } else {
+            stroke.oilColors.push(stroke.color);
+          }
+        }
       }
 
       if (pts.length === startIndex) return;
 
       // Precise Eraser / CSP 'C' Transparent Color:
       if (stroke.isEraser) {
-        const canvas = staticCanvasRef.current;
+        const canvas = layerDomRefs.current.get(activeLayerId) ?? staticCanvasRef.current;
         const ctx = canvas?.getContext('2d');
         if (ctx) {
           const { dpr } = canvasRectRef.current;
@@ -1073,22 +1568,52 @@ export const InfiniteCanvas: React.FC = () => {
           }
           ctx.globalCompositeOperation = 'destination-out';
           const op = stroke.opacity ?? 1;
+          const den = stroke.density ?? 1;
           const hard = stroke.hardness ?? 0.4;
 
           for (let i = Math.max(1, startIndex); i < pts.length; i++) {
             if (stroke.brush === 'pencil') {
-              drawPencilSegment(ctx, '#000000', stroke.size, op, stroke.isPen, pts[i - 1], pts[i], i);
+              drawPencilSegment(ctx, '#000000', stroke.size, op, stroke.isPen, pts[i - 1], pts[i], i, den);
             } else if (stroke.brush === 'soft') {
               if (i >= 2) {
-                drawSoftBrushSegment(ctx, '#000000', stroke.size, op, hard, stroke.isPen, pts[i - 2], pts[i - 1], pts[i]);
+                drawSoftBrushSegment(ctx, '#000000', stroke.size, op, hard, stroke.isPen, pts[i - 2], pts[i - 1], pts[i], den);
               } else {
-                drawSoftBrushSegment(ctx, '#000000', stroke.size, op, hard, stroke.isPen, pts[i - 1], pts[i]);
+                drawSoftBrushSegment(ctx, '#000000', stroke.size, op, hard, stroke.isPen, pts[i - 1], pts[i], undefined, den);
               }
+            } else if (stroke.brush === 'oil') {
+              drawOilBrushSegment(
+                ctx,
+                '#000000',
+                '#000000',
+                stroke.size,
+                op,
+                den,
+                stroke.isPen,
+                pts[i - 1],
+                pts[i],
+                stroke.textureGrain ?? 0.4,
+                i
+              );
+            } else if (stroke.brush === 'denseSketch') {
+              drawDenseSketchSegment(
+                ctx,
+                '#000000',
+                '#000000',
+                stroke.size,
+                op,
+                den,
+                hard,
+                stroke.textureGrain ?? 0.32,
+                stroke.isPen,
+                pts[i - 1],
+                pts[i],
+                i
+              );
             } else if (stroke.brush === 'fountain') {
               if (i >= 2) {
-                drawBallpointSegment(ctx, '#000000', stroke.size, op, stroke.isPen, pts[i - 2], pts[i - 1], pts[i]);
+                drawBallpointSegment(ctx, '#000000', stroke.size, op, stroke.isPen, pts[i - 2], pts[i - 1], pts[i], den);
               } else {
-                drawBallpointSegment(ctx, '#000000', stroke.size, op, stroke.isPen, pts[i - 1], pts[i]);
+                drawBallpointSegment(ctx, '#000000', stroke.size, op, stroke.isPen, pts[i - 1], pts[i], undefined, den);
               }
             } else {
               const eraseWidth =
@@ -1101,8 +1626,14 @@ export const InfiniteCanvas: React.FC = () => {
         return;
       }
 
-      // O(1) instant incremental drawing for Ballpoint, Pencil & Soft Brush with smooth curve interpolation!
-      if (stroke.brush === 'pencil' || stroke.brush === 'fountain' || stroke.brush === 'soft') {
+      // O(1) instant incremental drawing for Ballpoint, Pencil, Dense Sketch, Soft & Impasto Oil!
+      if (
+        stroke.brush === 'pencil' ||
+        stroke.brush === 'fountain' ||
+        stroke.brush === 'soft' ||
+        stroke.brush === 'oil' ||
+        stroke.brush === 'denseSketch'
+      ) {
         const canvas = liveCanvasRef.current;
         const ctx = canvas?.getContext('2d');
         if (ctx) {
@@ -1116,21 +1647,57 @@ export const InfiniteCanvas: React.FC = () => {
             ctx.clip('evenodd');
           }
           const op = stroke.opacity ?? 1;
+          const den = stroke.density ?? 1;
           const hard = stroke.hardness ?? 0.4;
           for (let i = Math.max(1, startIndex); i < pts.length; i++) {
             if (stroke.brush === 'pencil') {
-              drawPencilSegment(ctx, stroke.color, stroke.size, op, stroke.isPen, pts[i - 1], pts[i], i);
+              drawPencilSegment(ctx, stroke.color, stroke.size, op, stroke.isPen, pts[i - 1], pts[i], i, den);
             } else if (stroke.brush === 'fountain') {
               if (i >= 2) {
-                drawBallpointSegment(ctx, stroke.color, stroke.size, op, stroke.isPen, pts[i - 2], pts[i - 1], pts[i]);
+                drawBallpointSegment(ctx, stroke.color, stroke.size, op, stroke.isPen, pts[i - 2], pts[i - 1], pts[i], den);
               } else {
-                drawBallpointSegment(ctx, stroke.color, stroke.size, op, stroke.isPen, pts[i - 1], pts[i]);
+                drawBallpointSegment(ctx, stroke.color, stroke.size, op, stroke.isPen, pts[i - 1], pts[i], undefined, den);
               }
+            } else if (stroke.brush === 'oil') {
+              const c0 = stroke.oilColors?.[i - 1] ?? stroke.color;
+              const c1 = stroke.oilColors?.[i] ?? c0;
+              drawOilBrushSegment(
+                ctx,
+                c0,
+                c1,
+                stroke.size,
+                op,
+                den,
+                stroke.isPen,
+                pts[i - 1],
+                pts[i],
+                stroke.textureGrain ?? 0.4,
+                i
+              );
+            } else if (stroke.brush === 'denseSketch') {
+              const c0 = stroke.oilColors?.[i - 1] ?? stroke.color;
+              const c1 = stroke.oilColors?.[i] ?? c0;
+              const startTaper = Math.min(1, (i + 0.5) / 4);
+              drawDenseSketchSegment(
+                ctx,
+                c0,
+                c1,
+                stroke.size,
+                op,
+                den,
+                hard,
+                stroke.textureGrain ?? 0.32,
+                stroke.isPen,
+                pts[i - 1],
+                pts[i],
+                i,
+                0.35 + startTaper * 0.65
+              );
             } else {
               if (i >= 2) {
-                drawSoftBrushSegment(ctx, stroke.color, stroke.size, op, hard, stroke.isPen, pts[i - 2], pts[i - 1], pts[i]);
+                drawSoftBrushSegment(ctx, stroke.color, stroke.size, op, hard, stroke.isPen, pts[i - 2], pts[i - 1], pts[i], den);
               } else {
-                drawSoftBrushSegment(ctx, stroke.color, stroke.size, op, hard, stroke.isPen, pts[i - 1], pts[i]);
+                drawSoftBrushSegment(ctx, stroke.color, stroke.size, op, hard, stroke.isPen, pts[i - 1], pts[i], undefined, den);
               }
             }
           }
@@ -1144,6 +1711,99 @@ export const InfiniteCanvas: React.FC = () => {
   };
 
   const handlePointerUp = () => {
+    oilMixRef.current = null;
+
+    if (liquifyRef.current) {
+      const liq = liquifyRef.current;
+      if (liq.rafId !== null) cancelAnimationFrame(liq.rafId);
+      liquifyRef.current = null;
+      if (liq.moved && liq.dirtyMaxX >= liq.dirtyMinX && liq.dirtyMaxY >= liq.dirtyMinY) {
+        const { dpr } = canvasRectRef.current;
+        const { width, height, outImgData } = liq.session;
+        const pad = 2;
+        const rx = Math.max(0, liq.dirtyMinX - pad);
+        const ry = Math.max(0, liq.dirtyMinY - pad);
+        const rw = Math.min(width - rx, liq.dirtyMaxX - rx + 1 + pad * 2);
+        const rh = Math.min(height - ry, liq.dirtyMaxY - ry + 1 + pad * 2);
+
+        if (rw > 0 && rh > 0) {
+          // 1) Save pre-liquify bitmap snapshot to Undo cache for instant 0.2ms Ctrl+Z!
+          const lc = layerCacheRef.current.get(liq.layerId);
+          const vpKey = `${viewport.x.toFixed(2)},${viewport.y.toFixed(2)},${viewport.zoom.toFixed(4)}`;
+          if (lc) {
+            const prevSig = layerSigRef.current.get(liq.layerId) ?? '0:';
+            const snapKey = `${vpKey}|${liq.layerId}|${prevSig}`;
+            if (!layerUndoCacheRef.current.has(snapKey)) {
+              const copy = document.createElement('canvas');
+              copy.width = lc.width;
+              copy.height = lc.height;
+              copy.getContext('2d')?.drawImage(lc, 0, 0);
+              layerUndoCacheRef.current.set(snapKey, copy);
+            }
+            // Write finished warped pixels straight into active layer cache (0ms!)
+            lc.getContext('2d')?.putImageData(outImgData, 0, 0, rx, ry, rw, rh);
+          }
+
+          // 2) Crop warped region directly from updated layer cache (no full-screen temp canvas!)
+          const crop = document.createElement('canvas');
+          crop.width = rw;
+          crop.height = rh;
+          if (lc) {
+            crop.getContext('2d')?.drawImage(lc, rx, ry, rw, rh, 0, 0, rw, rh);
+          }
+
+          const wx = (rx / dpr - viewport.x) / viewport.zoom;
+          const wy = (ry / dpr - viewport.y) / viewport.zoom;
+          const ww = rw / dpr / viewport.zoom;
+          const wh = rh / dpr / viewport.zoom;
+
+          const cutRect: SelectionRegion = [
+            [
+              [
+                [wx, wy],
+                [wx + ww, wy],
+                [wx + ww, wy + wh],
+                [wx, wy + wh],
+                [wx, wy],
+              ],
+            ],
+          ];
+
+          // 3) Register cropped canvas immediately (0ms!) so we NEVER block on PNG encoding!
+          const tempKey = `mem-liq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          registerStampCanvas(tempKey, crop);
+          const stampId = commitLiquifyRegion(cutRect, {
+            dataUrl: tempKey,
+            x: wx,
+            y: wy,
+            width: ww,
+            height: wh,
+          });
+
+          // 4) Sync cache meta & layer signature synchronously so redrawStatic does 0ms work on release!
+          const allStrokes = useCanvasStore.getState().strokes;
+          const fallbackId = layers[0]?.id ?? 'layer-1';
+          const layerCount = allStrokes.filter((st) => (st.layerId ?? fallbackId) === liq.layerId).length;
+          const nextSig = `${layerCount}:${stampId}`;
+          layerSigRef.current.set(liq.layerId, nextSig);
+          cacheMetaRef.current = {
+            ...cacheMetaRef.current,
+            strokeCount: allStrokes.length,
+            lastStrokeId: stampId,
+            vpKey,
+          };
+
+          // 5) Encode PNG dataUrl asynchronously in the background for IndexedDB persistence!
+          setTimeout(() => {
+            const realDataUrl = crop.toDataURL('image/png');
+            registerStampCanvas(realDataUrl, crop);
+            patchStrokeStampUrl(stampId, realDataUrl);
+          }, 30);
+        }
+      }
+      return;
+    }
+
     if (selectionDragRef.current) {
       // Keep the cutout floating so you can Ctrl+Drag it again without grabbing scribbles underneath!
       selectionDragRef.current = null;
@@ -1166,6 +1826,7 @@ export const InfiniteCanvas: React.FC = () => {
       redrawStatic();
       return;
     }
+
     if (liveLassoRef.current) {
       const pts = liveLassoRef.current;
       liveLassoRef.current = null;
@@ -1199,6 +1860,28 @@ export const InfiniteCanvas: React.FC = () => {
             lc.height = staticC.height;
             layerCacheRef.current.set(targetLayerId, lc);
           }
+
+          const vpKey = `${viewport.x.toFixed(2)},${viewport.y.toFixed(2)},${viewport.zoom.toFixed(4)}`;
+          const layerStrokesBefore = strokes.filter(
+            (st) => (st.layerId ?? fallbackLayerId) === targetLayerId
+          );
+          const prevSig = `${layerStrokesBefore.length}:${layerStrokesBefore.length > 0 ? layerStrokesBefore[layerStrokesBefore.length - 1].id : ''}`;
+          const prevSnapKey = `${vpKey}|${targetLayerId}|${prevSig}`;
+
+          // 1) Save PRE-stroke bitmap snapshot BEFORE blitting liveCanvas so 1st Ctrl+Z is instant & exact!
+          if (!layerUndoCacheRef.current.has(prevSnapKey)) {
+            if (layerUndoCacheRef.current.size >= 14) {
+              const oldest = layerUndoCacheRef.current.keys().next().value;
+              if (oldest) layerUndoCacheRef.current.delete(oldest);
+            }
+            const preCopy = document.createElement('canvas');
+            preCopy.width = lc.width;
+            preCopy.height = lc.height;
+            preCopy.getContext('2d')?.drawImage(lc, 0, 0);
+            layerUndoCacheRef.current.set(prevSnapKey, preCopy);
+          }
+
+          // 2) Blit finished stroke synchronously into layer cache
           const lCtx = lc.getContext('2d');
           if (lCtx) {
             lCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -1206,11 +1889,27 @@ export const InfiniteCanvas: React.FC = () => {
           }
           compositeVisibleLayers();
           clearLiveCanvas();
+
+          // 3) Sync layerSigRef + save POST-stroke snapshot (for instant Ctrl+Y Redo!)
+          const nextSig = `${layerStrokesBefore.length + 1}:${finished.id}`;
+          layerSigRef.current.set(targetLayerId, nextSig);
+          const nextSnapKey = `${vpKey}|${targetLayerId}|${nextSig}`;
+          if (layerUndoCacheRef.current.size >= 14) {
+            const oldest = layerUndoCacheRef.current.keys().next().value;
+            if (oldest) layerUndoCacheRef.current.delete(oldest);
+          }
+          const postCopy = document.createElement('canvas');
+          postCopy.width = lc.width;
+          postCopy.height = lc.height;
+          postCopy.getContext('2d')?.drawImage(lc, 0, 0);
+          layerUndoCacheRef.current.set(nextSnapKey, postCopy);
+
           // Mark cache as already up-to-date for this stroke so redrawStatic skips redundant re-render!
           cacheMetaRef.current = {
             ...cacheMetaRef.current,
             strokeCount: strokes.length + 1,
             lastStrokeId: finished.id,
+            vpKey,
           };
         }
         addStroke(finished);
@@ -1303,86 +2002,133 @@ export const InfiniteCanvas: React.FC = () => {
         backgroundPosition: `${viewport.x}px ${viewport.y}px`,
       }}
     >
-      {/* Back Ink Canvas (Drawing Layers ordered BEHIND cards) */}
-      <canvas ref={backStaticCanvasRef} className="absolute inset-0 pointer-events-none z-10" />
+      {/* Hidden composite canvas used for fast Alt-eyedropper pixel sampling */}
+      <canvas ref={staticCanvasRef} className="absolute inset-0 pointer-events-none opacity-0" style={{ zIndex: 0 }} />
+      <canvas ref={backStaticCanvasRef} className="hidden" />
 
-      {/* World-Transformed Card Layer */}
+      {/* Mirrorable Visual Stage (Press F to flip horizontally like CSP / Procreate!) */}
       <div
-        className="absolute inset-0 origin-top-left z-20"
-        style={{
-          transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
-        }}
+        className="absolute inset-0 pointer-events-none"
+        style={{ transform: canvasFlippedX ? 'scaleX(-1)' : undefined }}
       >
-        {items
-          .filter((item) => item.visible !== false)
-          .map((item) => {
-            if (item.type === 'image') return <ImageCard key={item.id} item={item} />;
-            if (item.type === 'note') return <NoteCard key={item.id} item={item} />;
-            if (item.type === 'swatch') return <SwatchCard key={item.id} item={item} />;
-            if (item.type === 'text') return <TextCard key={item.id} item={item} />;
-            return <PaletteCard key={item.id} item={item} />;
-          })}
+        {/* True CSP Interleaved Render Stack: Sketch Layers & Board Items at their exact tree z-index! */}
+        {renderGroups.map((group) => {
+          if (group.kind === 'layer') {
+            return (
+              <canvas
+                key={`sketch-canvas-${group.layerId}`}
+                ref={(el) => {
+                  if (el) layerDomRefs.current.set(group.layerId, el);
+                  else layerDomRefs.current.delete(group.layerId);
+                }}
+                className="absolute inset-0 pointer-events-none"
+                style={{ zIndex: group.z }}
+              />
+            );
+          }
+          return (
+            <div
+              key={group.key}
+              className="absolute inset-0 origin-top-left pointer-events-none"
+              style={{
+                zIndex: group.z,
+                transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+              }}
+            >
+              {group.items.map((item) => {
+                if (item.type === 'image') return <ImageCard key={item.id} item={item} />;
+                if (item.type === 'note') return <NoteCard key={item.id} item={item} />;
+                if (item.type === 'swatch') return <SwatchCard key={item.id} item={item} />;
+                if (item.type === 'text') return <TextCard key={item.id} item={item} />;
+                return <PaletteCard key={item.id} item={item} />;
+              })}
+            </div>
+          );
+        })}
 
         {/* Multi-Select Marquee Box */}
         {marquee && (
           <div
-            className="absolute pointer-events-none rounded-xl border-2 border-dashed z-50"
+            className="absolute inset-0 origin-top-left pointer-events-none"
             style={{
-              left: Math.min(marquee.startX, marquee.currX),
-              top: Math.min(marquee.startY, marquee.currY),
-              width: Math.abs(marquee.currX - marquee.startX),
-              height: Math.abs(marquee.currY - marquee.startY),
-              borderColor: 'var(--accent)',
-              background: 'var(--accent-soft)',
+              zIndex: 900,
+              transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
             }}
-          />
+          >
+            <div
+              className="absolute pointer-events-none rounded-xl border-2 border-dashed"
+              style={{
+                left: Math.min(marquee.startX, marquee.currX),
+                top: Math.min(marquee.startY, marquee.currY),
+                width: Math.abs(marquee.currX - marquee.startX),
+                height: Math.abs(marquee.currY - marquee.startY),
+                borderColor: 'var(--accent)',
+                background: 'var(--accent-soft)',
+              }}
+            />
+          </div>
+        )}
+
+        {/* Ultra-Low-Latency Live Active Stroke Canvas (sits right at the active sketch layer's z-index!) */}
+        <canvas
+          ref={liveCanvasRef}
+          className="absolute inset-0 pointer-events-none"
+          style={{ zIndex: activeLayerRow ? activeLayerRow.effectiveZ : 500 }}
+        />
+
+        {/* CSP Unified Marching-Ants Lasso Selection Overlay */}
+        {(selectionRegion.length > 0 || liveLassoPoints) && (
+          <svg className="absolute inset-0 w-full h-full pointer-events-none z-40 overflow-visible">
+            <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.zoom})`}>
+              {selectionRegion.length > 0 && (() => {
+                const d = selectionToSvgPath(selectionRegion);
+                return (
+                  <g>
+                    <path
+                      d={d}
+                      fillRule="evenodd"
+                      fill="rgba(229, 115, 153, 0.08)"
+                      stroke="#FFFFFF"
+                      strokeWidth={2 / viewport.zoom}
+                    />
+                    <path
+                      d={d}
+                      fillRule="evenodd"
+                      fill="none"
+                      stroke="#1C1C1E"
+                      strokeWidth={1.5 / viewport.zoom}
+                      strokeDasharray={`${5 / viewport.zoom} ${3 / viewport.zoom}`}
+                      className="marching-ants"
+                    />
+                  </g>
+                );
+              })()}
+              {liveLassoPoints && liveLassoPoints.length > 1 && (
+                <polyline
+                  points={liveLassoPoints.map((p) => `${p[0]},${p[1]}`).join(' ')}
+                  fill="rgba(229, 115, 153, 0.08)"
+                  stroke="var(--accent)"
+                  strokeWidth={1.8 / viewport.zoom}
+                  strokeDasharray={`${4 / viewport.zoom} ${3 / viewport.zoom}`}
+                />
+              )}
+            </g>
+          </svg>
         )}
       </div>
 
-      {/* Front Ink Canvas (Drawing Layers ordered ON TOP of cards) */}
-      <canvas ref={staticCanvasRef} className="absolute inset-0 pointer-events-none z-30" />
-
-      {/* Ultra-Low-Latency Live Active Stroke Canvas */}
-      <canvas ref={liveCanvasRef} className="absolute inset-0 pointer-events-none z-30" />
-
-      {/* CSP Unified Marching-Ants Lasso Selection Overlay (merged boolean union & subtracted holes!) */}
-      {(selectionRegion.length > 0 || liveLassoPoints) && (
-        <svg className="absolute inset-0 w-full h-full pointer-events-none z-40 overflow-visible">
-          <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.zoom})`}>
-            {selectionRegion.length > 0 && (() => {
-              const d = selectionToSvgPath(selectionRegion);
-              return (
-                <g>
-                  <path
-                    d={d}
-                    fillRule="evenodd"
-                    fill="rgba(229, 115, 153, 0.08)"
-                    stroke="#FFFFFF"
-                    strokeWidth={2 / viewport.zoom}
-                  />
-                  <path
-                    d={d}
-                    fillRule="evenodd"
-                    fill="none"
-                    stroke="#1C1C1E"
-                    strokeWidth={1.5 / viewport.zoom}
-                    strokeDasharray={`${5 / viewport.zoom} ${3 / viewport.zoom}`}
-                    className="marching-ants"
-                  />
-                </g>
-              );
-            })()}
-            {liveLassoPoints && liveLassoPoints.length > 1 && (
-              <polyline
-                points={liveLassoPoints.map((p) => `${p[0]},${p[1]}`).join(' ')}
-                fill="rgba(229, 115, 153, 0.08)"
-                stroke="var(--accent)"
-                strokeWidth={1.8 / viewport.zoom}
-                strokeDasharray={`${4 / viewport.zoom} ${3 / viewport.zoom}`}
-              />
-            )}
-          </g>
-        </svg>
+      {/* Subtle Flipped Indicator Pill (Click or press F to unflip) */}
+      {canvasFlippedX && (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={toggleCanvasFlip}
+          className="fixed top-15 right-1/2 translate-x-1/2 z-40 glass-panel px-3 py-1 rounded-full text-[11px] font-bold shadow-lg hover:opacity-85"
+          style={{ background: 'var(--accent)', color: '#FFFFFF' }}
+          title="Press F to restore normal orientation"
+        >
+          ⇄ Canvas Flipped (F)
+        </button>
       )}
 
       {/* CSP Floating Selection Launcher Bar (shows when Lasso is active or a Selection exists!) */}
@@ -1517,7 +2263,9 @@ export const InfiniteCanvas: React.FC = () => {
             [
               { id: 'fountain', label: 'Ballpoint' },
               { id: 'pencil', label: 'Pencil' },
+              { id: 'denseSketch', label: 'Dense Sketch' },
               { id: 'soft', label: 'Soft' },
+              { id: 'oil', label: 'Impasto Oil' },
               { id: 'highlighter', label: 'Highlight' },
               { id: 'dotted', label: 'Dotted' },
               { id: 'eraser', label: 'Eraser' },
