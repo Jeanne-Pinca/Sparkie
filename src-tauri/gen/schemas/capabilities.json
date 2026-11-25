@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default capabilities for Sparkie desktop window including Always-on-Top","local":true,"windows":["main"],"permissions":["core:default","core:window:allow-set-always-on-top"]}}

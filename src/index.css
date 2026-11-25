@@ -1,0 +1,111 @@
+@import "tailwindcss";
+
+:root {
+  /* Default: Soft Baby Pink ("Blush Studio") */
+  --bg-canvas: #fff5f8;
+  --dot-color: rgba(214, 114, 150, 0.24);
+  --bg-sidebar: #fcebf1;
+  --bg-surface: #ffffff;
+  --bg-glass: rgba(255, 250, 252, 0.88);
+  --border-subtle: rgba(214, 114, 150, 0.2);
+  --text-main: #3d2530;
+  --text-muted: #8e6a7a;
+  --accent: #e57399;
+  --accent-soft: rgba(229, 115, 153, 0.16);
+  --shadow-card: 0 10px 30px -10px rgba(186, 86, 124, 0.18);
+}
+
+[data-theme="sketchbook"] {
+  --bg-canvas: #faf7f2;
+  --dot-color: rgba(43, 38, 35, 0.14);
+  --bg-sidebar: #f3ede4;
+  --bg-surface: #ffffff;
+  --bg-glass: rgba(255, 253, 249, 0.88);
+  --border-subtle: rgba(43, 38, 35, 0.11);
+  --text-main: #2b2623;
+  --text-muted: #786f68;
+  --accent: #d96b43;
+  --accent-soft: rgba(217, 107, 67, 0.14);
+  --shadow-card: 0 10px 30px -10px rgba(43, 38, 35, 0.14);
+}
+
+[data-theme="midnight"] {
+  --bg-canvas: #161619;
+  --dot-color: rgba(255, 255, 255, 0.09);
+  --bg-sidebar: #1d1d21;
+  --bg-surface: #232329;
+  --bg-glass: rgba(30, 30, 36, 0.9);
+  --border-subtle: rgba(255, 255, 255, 0.1);
+  --text-main: #f3f3f6;
+  --text-muted: #9898a6;
+  --accent: #f497b6;
+  --accent-soft: rgba(244, 151, 182, 0.18);
+  --shadow-card: 0 14px 36px -10px rgba(0, 0, 0, 0.55);
+}
+
+[data-theme="pastel"] {
+  --bg-canvas: #f6f3fb;
+  --dot-color: rgba(107, 87, 148, 0.16);
+  --bg-sidebar: #efeaf8;
+  --bg-surface: #ffffff;
+  --bg-glass: rgba(255, 255, 255, 0.88);
+  --border-subtle: rgba(107, 87, 148, 0.14);
+  --text-main: #2e2540;
+  --text-muted: #786d8f;
+  --accent: #9067e8;
+  --accent-soft: rgba(144, 103, 232, 0.15);
+  --shadow-card: 0 10px 30px -10px rgba(92, 69, 143, 0.16);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-main);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+  transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.glass-panel {
+  background: var(--bg-glass);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.canvas-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+}
+
+.grayscale-mode .art-visual {
+  filter: grayscale(100%);
+}
+
+/* Sleek iOS / macOS Rounded Black Cursors (SVG data URIs for zero-lag native feel) */
+.cursor-sparkie-select {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='26' height='26' viewBox='0 0 26 26'%3E%3Cdefs%3E%3Cfilter id='s' x='-20%25' y='-20%25' width='150%25' height='150%25'%3E%3CfeDropShadow dx='0' dy='1.2' stdDeviation='1.1' flood-color='%23000000' flood-opacity='0.28'/%3E%3C/filter%3E%3C/defs%3E%3Cpath filter='url(%23s)' d='M5.5 3.6 C5.5 2.5 6.8 1.9 7.6 2.7 L19.4 13.8 C20.3 14.6 19.7 16.1 18.5 16.1 L13.4 16.1 L15.5 20.6 C15.9 21.4 15.5 22.3 14.7 22.7 C13.9 23 13 22.7 12.6 21.9 L10.5 17.4 L7.7 19.8 C6.8 20.6 5.5 20 5.5 18.8 Z' fill='%231C1C1E' stroke='%23FFFFFF' stroke-width='1.7' stroke-linejoin='round' stroke-linecap='round'/%3E%3C/svg%3E") 5 3, default;
+}
+
+.cursor-sparkie-draw {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Ccircle cx='11' cy='11' r='6.5' fill='%231C1C1E' fill-opacity='0.72' stroke='%23FFFFFF' stroke-width='1.8'/%3E%3Ccircle cx='11' cy='11' r='1.6' fill='%23FFFFFF'/%3E%3C/svg%3E") 11 11, crosshair;
+}
+
+.cursor-sparkie-eraser {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 22 22'%3E%3Ccircle cx='11' cy='11' r='7.5' fill='%23FFFFFF' fill-opacity='0.85' stroke='%231C1C1E' stroke-width='1.8'/%3E%3C/svg%3E") 11 11, crosshair;
+}
+
+.cursor-sparkie-dropper {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Ccircle cx='12' cy='12' r='8' fill='none' stroke='%23FFFFFF' stroke-width='3'/%3E%3Ccircle cx='12' cy='12' r='8' fill='none' stroke='%231C1C1E' stroke-width='1.6'/%3E%3Ccircle cx='12' cy='12' r='1.8' fill='%231C1C1E' stroke='%23FFFFFF' stroke-width='0.8'/%3E%3C/svg%3E") 12 12, crosshair;
+}
