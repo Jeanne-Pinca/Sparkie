@@ -1,18 +1,41 @@
 import React, { useEffect, useState } from 'react';
-import { Contrast, Pin, Redo2, RotateCcw, Settings, Sparkles, Undo2 } from 'lucide-react';
+import {
+  Contrast,
+  FolderHeart,
+  Globe,
+  Layers,
+  LayoutGrid,
+  Pin,
+  Redo2,
+  RotateCcw,
+  Settings,
+  Sparkles,
+  Undo2,
+} from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { setWindowAlwaysOnTop } from '../utils/desktop';
 import { SettingsModal } from './SettingsModal';
+import type { WorkspaceTab } from '../types/canvas';
+
+const TABS: { id: WorkspaceTab; label: string; icon: React.ReactNode }[] = [
+  { id: 'folders', label: 'Folders', icon: <FolderHeart size={13} /> },
+  { id: 'canvas', label: 'Canvas', icon: <LayoutGrid size={13} /> },
+  { id: 'browser', label: 'Browser', icon: <Globe size={13} /> },
+];
 
 export const TopBar: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
 
+  const activeTab = useCanvasStore((s) => s.activeTab);
+  const layersPanelOpen = useCanvasStore((s) => s.layersPanelOpen);
   const grayscaleMode = useCanvasStore((s) => s.grayscaleMode);
   const alwaysOnTop = useCanvasStore((s) => s.alwaysOnTop);
   const zoom = useCanvasStore((s) => s.viewport.zoom);
   const canUndo = useCanvasStore((s) => s.past.length > 0);
   const canRedo = useCanvasStore((s) => s.future.length > 0);
 
+  const setActiveTab = useCanvasStore((s) => s.setActiveTab);
+  const toggleLayersPanel = useCanvasStore((s) => s.toggleLayersPanel);
   const toggleGrayscale = useCanvasStore((s) => s.toggleGrayscale);
   const setAlwaysOnTop = useCanvasStore((s) => s.setAlwaysOnTop);
   const resetViewport = useCanvasStore((s) => s.resetViewport);
@@ -94,8 +117,49 @@ export const TopBar: React.FC = () => {
           </div>
         </div>
 
+        {/* Center Workspace Tabs: Folders | Canvas | Browser */}
+        <div
+          className="flex items-center gap-1 p-1 rounded-xl border"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+        >
+          {TABS.map((t) => {
+            const active = activeTab === t.id;
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setActiveTab(t.id)}
+                className="px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all"
+                style={{
+                  background: active ? 'var(--accent)' : 'transparent',
+                  color: active ? '#FFFFFF' : 'var(--text-muted)',
+                }}
+              >
+                {t.icon}
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Right Utilities */}
         <div className="flex items-center gap-1.5">
+          {activeTab === 'canvas' && (
+            <button
+              type="button"
+              onClick={toggleLayersPanel}
+              className="px-2.5 py-1.5 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
+              style={{
+                background: layersPanelOpen ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                borderColor: layersPanelOpen ? 'var(--accent)' : 'var(--border-subtle)',
+                color: layersPanelOpen ? 'var(--accent)' : 'var(--text-main)',
+              }}
+              title="Toggle Drawing Layers Panel"
+            >
+              <Layers size={13} />
+              <span className="hidden lg:inline">Layers</span>
+            </button>
+          )}
           <div
             className="flex items-center rounded-xl border p-0.5"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}

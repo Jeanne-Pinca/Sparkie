@@ -1,5 +1,5 @@
 import React from 'react';
-import { SlidersHorizontal, Sparkles, X } from 'lucide-react';
+import { Save, SlidersHorizontal, Sparkles, Trash2, X } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import type { ThemeName } from '../types/canvas';
 
@@ -21,12 +21,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const showDotGrid = useCanvasStore((s) => s.showDotGrid);
   const showBrushCursor = useCanvasStore((s) => s.showBrushCursor);
   const allowPenToType = useCanvasStore((s) => s.allowPenToType);
+  const autoSaveMode = useCanvasStore((s) => s.autoSaveMode);
 
   const setTheme = useCanvasStore((s) => s.setTheme);
   const setStabilization = useCanvasStore((s) => s.setStabilization);
   const toggleDotGrid = useCanvasStore((s) => s.toggleDotGrid);
   const toggleBrushCursor = useCanvasStore((s) => s.toggleBrushCursor);
   const toggleAllowPenToType = useCanvasStore((s) => s.toggleAllowPenToType);
+  const setAutoSaveMode = useCanvasStore((s) => s.setAutoSaveMode);
+  const saveNow = useCanvasStore((s) => s.saveNow);
+  const clearBoard = useCanvasStore((s) => s.clearBoard);
 
   if (!open) return null;
 
@@ -187,6 +191,46 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                 className="w-4 h-4 accent-[var(--accent)]"
               />
             </label>
+
+            {/* Auto-Save Toggle: Every 30 mins (CSP-style, zero lag) vs. Instant */}
+            <div
+              className="flex items-center justify-between gap-2 p-2.5 rounded-xl border"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div>
+                <div className="text-xs font-medium">Auto-Save Interval</div>
+                <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                  30 min keeps drawing lag-free (Ctrl+S anytime)
+                </div>
+              </div>
+              <div
+                className="flex items-center rounded-lg p-0.5 border shrink-0"
+                style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setAutoSaveMode('30min')}
+                  className="px-2 py-1 rounded-md text-[10px] font-semibold"
+                  style={{
+                    background: autoSaveMode === '30min' ? 'var(--accent)' : 'transparent',
+                    color: autoSaveMode === '30min' ? '#FFFFFF' : 'var(--text-muted)',
+                  }}
+                >
+                  30 min
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAutoSaveMode('instant')}
+                  className="px-2 py-1 rounded-md text-[10px] font-semibold"
+                  style={{
+                    background: autoSaveMode === 'instant' ? 'var(--accent)' : 'transparent',
+                    color: autoSaveMode === 'instant' ? '#FFFFFF' : 'var(--text-muted)',
+                  }}
+                >
+                  Instant
+                </button>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -206,6 +250,42 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           <div><b style={{ color: 'var(--text-main)' }}>Ctrl+Shift+A</b> Pin On Top</div>
           <div><b style={{ color: 'var(--text-main)' }}>Ctrl+V</b> Paste Image</div>
         </section>
+
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              void saveNow(false);
+              onClose();
+            }}
+            className="py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-main)',
+              background: 'var(--bg-canvas)',
+            }}
+          >
+            <Save size={13} />
+            <span>Save Now (Ctrl+S)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              clearBoard();
+              onClose();
+            }}
+            className="py-2 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--accent)',
+              background: 'var(--accent-soft)',
+            }}
+          >
+            <Trash2 size={13} />
+            <span>Clear Board</span>
+          </button>
+        </div>
       </div>
     </div>
   );

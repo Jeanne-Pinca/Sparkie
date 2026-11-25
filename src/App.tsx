@@ -1,38 +1,92 @@
-import React, { useEffect } from 'react';
-import { Pipette } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { InfiniteCanvas } from './components/InfiniteCanvas';
 import { Toolbar } from './components/Toolbar';
 import { BrushSizeSlider } from './components/BrushSizeSlider';
+import { LayersPanel } from './components/LayersPanel';
+import { FoldersView } from './components/FoldersView';
+import { BrowserView } from './components/BrowserView';
 import { useCanvasStore } from './store/useCanvasStore';
-import { isTauriRuntime, pickBrowserScreenColor, sampleScreenCursor } from './utils/desktop';
+import { isTauriRuntime, pickBrowserScreenColor, pickScreenColorNative } from './utils/desktop';
+import { getColorName } from './utils/colorNames';
 import type { PaletteItem } from './types/canvas';
 
 export const App: React.FC = () => {
   const theme = useCanvasStore((s) => s.theme);
+  const activeTab = useCanvasStore((s) => s.activeTab);
   const grayscaleMode = useCanvasStore((s) => s.grayscaleMode);
   const toast = useCanvasStore((s) => s.toast);
   const eyedropperTarget = useCanvasStore((s) => s.eyedropperTarget);
-  const eyedropperPreviewHex = useCanvasStore((s) => s.eyedropperPreviewHex);
   const allowPenToType = useCanvasStore((s) => s.allowPenToType);
+  const autoSaveMode = useCanvasStore((s) => s.autoSaveMode);
+  const saveNow = useCanvasStore((s) => s.saveNow);
   const hydrate = useCanvasStore((s) => s.hydrate);
+
+  const [penActive, setPenActive] = useState(false);
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
-  // Block stylus taps from focusing text inputs / triggering Windows Ink handwriting when disabled
+  // Periodic 30-min Auto-Save + Ctrl+S manual save + save before closing window
   useEffect(() => {
-    if (allowPenToType) return;
-    const blockPenTextFocus = (e: PointerEvent) => {
-      if (e.pointerType !== 'pen') return;
-      const target = e.target as HTMLElement | null;
-      if (target?.closest('input[type="text"], input:not([type]), textarea, [contenteditable="true"]')) {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
+        void saveNow(false);
       }
     };
-    window.addEventListener('pointerdown', blockPenTextFocus, true);
-    return () => window.removeEventListener('pointerdown', blockPenTextFocus, true);
+    const onBeforeUnload = () => {
+      void saveNow(true);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('beforeunload', onBeforeUnload);
+
+    let interval: ReturnType<typeof setInterval> | null = null;
+    if (autoSaveMode === '30min') {
+      interval = setInterval(() => {
+        void saveNow(true);
+      }, 30 * 60 * 1000);
+    }
+
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+      if (interval) clearInterval(interval);
+    };
+  }, [autoSaveMode, saveNow]);
+
+  // Block Windows Ink Pen-to-Type / Shell Handwriting whenever the stylus is hovering or tapping
+  useEffect(() => {
+    if (allowPenToType) {
+      setPenActive(false);
+      return;
+    }
+
+    const onPointerEvent = (e: PointerEvent) => {
+      if (e.pointerType === 'pen') {
+        setPenActive(true);
+        if (e.type === 'pointerdown') {
+          const active = document.activeElement as HTMLElement | null;
+          if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA')) {
+            active.blur();
+          }
+          const target = e.target as HTMLElement | null;
+          if (target?.closest('input[type="text"], input:not([type]), textarea')) {
+            e.preventDefault();
+          }
+        }
+      } else if (e.pointerType === 'mouse' || e.pointerType === 'touch') {
+        setPenActive(false);
+      }
+    };
+
+    window.addEventListener('pointermove', onPointerEvent, true);
+    window.addEventListener('pointerdown', onPointerEvent, true);
+    return () => {
+      window.removeEventListener('pointermove', onPointerEvent, true);
+      window.removeEventListener('pointerdown', onPointerEvent, true);
+    };
   }, [allowPenToType]);
 
   useEffect(() => {
@@ -43,128 +97,84 @@ export const App: React.FC = () => {
     }
   }, [theme]);
 
-  // Native Windows Screen Eyedropper loop (Tauri) + Browser EyeDropper fallback
+  const commitPickedColor = useCallback((hex: string) => {
+    const store = useCanvasStore.getState();
+    const target = store.eyedropperTarget;
+    const autoName = getColorName(hex);
+
+    if (target?.type === 'palette') {
+      const targetItem = store.items.find(
+        (i): i is PaletteItem => i.id === target.itemId && i.type === 'palette'
+      );
+      if (targetItem) {
+        store.pushHistory();
+        const nextSwatches = [
+          ...targetItem.swatches,
+          { id: `sw-${Date.now()}`, hex, label: autoName },
+        ];
+        store.updateItem(targetItem.id, {
+          swatches: nextSwatches,
+          height: Math.max(targetItem.height, 114 + nextSwatches.length * 46),
+        });
+      }
+    } else {
+      store.setBrushColor(hex);
+      if (store.tool === 'select' || store.tool === 'hand' || store.tool === 'eraser') {
+        store.setTool('fountain');
+      }
+    }
+    navigator.clipboard?.writeText(hex).catch(() => {});
+    store.showToast(`Picked ${autoName} (${hex})`);
+    store.stopEyedropper();
+  }, []);
+
+  // Launch zero-flicker Native Win32 Eyedropper Overlay (Sparkie's main window NEVER resizes!)
   useEffect(() => {
     if (!eyedropperTarget) return;
+    let cancelled = false;
 
-    const commitColor = (hex: string) => {
-      const store = useCanvasStore.getState();
-      if (eyedropperTarget.type === 'palette') {
-        const targetItem = store.items.find(
-          (i): i is PaletteItem => i.id === eyedropperTarget.itemId && i.type === 'palette'
-        );
-        if (targetItem) {
-          store.pushHistory();
-          const nextSwatches = [
-            ...targetItem.swatches,
-            { id: `sw-${Date.now()}`, hex, label: 'Picked' },
-          ];
-          store.updateItem(targetItem.id, {
-            swatches: nextSwatches,
-            height: Math.max(targetItem.height, 92 + nextSwatches.length * 44),
-          });
-        }
-      } else {
-        store.setBrushColor(hex);
-        if (store.tool === 'select' || store.tool === 'hand' || store.tool === 'eraser') {
-          store.setTool('fountain');
-        }
-      }
-      navigator.clipboard?.writeText(hex).catch(() => {});
-      store.showToast(`Picked ${hex} (copied!)`);
-      store.stopEyedropper();
-    };
+    void (async () => {
+      try {
+        const picked = isTauriRuntime()
+          ? await pickScreenColorNative(Boolean(eyedropperTarget.triggeredByAlt))
+          : await pickBrowserScreenColor();
 
-    if (!isTauriRuntime()) {
-      void (async () => {
-        const picked = await pickBrowserScreenColor();
+        if (cancelled) return;
         if (picked) {
-          commitColor(picked);
+          commitPickedColor(picked);
         } else {
           useCanvasStore.getState().stopEyedropper();
-          useCanvasStore
-            .getState()
-            .showToast('Screen Eyedropper requires the Desktop app or Chrome/Edge');
-        }
-      })();
-      return;
-    }
-
-    let cancelled = false;
-    let readyForClick = false;
-    let busy = false;
-
-    const timer = setInterval(async () => {
-      if (cancelled || busy) return;
-      busy = true;
-      try {
-        const sample = await sampleScreenCursor();
-        if (!sample || cancelled) return;
-
-        useCanvasStore.getState().setEyedropperPreviewHex(sample.hex);
-
-        if (sample.escape_down) {
-          useCanvasStore.getState().stopEyedropper();
-          useCanvasStore.getState().showToast('Eyedropper cancelled');
-          return;
-        }
-
-        // Wait until the user releases the click that activated the button
-        if (!readyForClick) {
-          if (!sample.mouse_down) {
-            readyForClick = true;
-          }
-          return;
-        }
-
-        if (sample.mouse_down) {
-          commitColor(sample.hex);
         }
       } catch {
-        useCanvasStore.getState().stopEyedropper();
-      } finally {
-        busy = false;
+        if (!cancelled) {
+          useCanvasStore.getState().stopEyedropper();
+          useCanvasStore.getState().showToast('Could not open screen eyedropper');
+        }
       }
-    }, 35);
+    })();
 
     return () => {
       cancelled = true;
-      clearInterval(timer);
     };
-  }, [eyedropperTarget]);
+  }, [eyedropperTarget, commitPickedColor]);
 
   return (
     <div
-      className={`h-screen w-screen flex flex-col overflow-hidden ${
+      className={`h-screen w-screen flex flex-col overflow-hidden cursor-sparkie-select ${
         grayscaleMode ? 'grayscale-mode' : ''
-      } ${eyedropperTarget ? 'cursor-sparkie-dropper' : 'cursor-sparkie-select'}`}
+      } ${penActive && !allowPenToType ? 'pen-no-type' : ''}`}
     >
       <TopBar />
-      <InfiniteCanvas />
-      <BrushSizeSlider />
-      <Toolbar />
+      {activeTab === 'folders' && <FoldersView />}
+      {activeTab === 'browser' && <BrowserView />}
+      <div className={activeTab === 'canvas' ? 'flex-1 flex relative overflow-hidden' : 'hidden'}>
+        <InfiniteCanvas />
+        <BrushSizeSlider />
+        <LayersPanel />
+        <Toolbar />
+      </div>
 
-      {/* Live Screen Eyedropper Preview Pill */}
-      {eyedropperTarget && (
-        <div
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-full px-3.5 py-2 flex items-center gap-2.5 shadow-xl"
-          style={{ borderColor: 'var(--accent)' }}
-        >
-          <span
-            className="w-5 h-5 rounded-full border border-black/15 shadow-inner shrink-0"
-            style={{ background: eyedropperPreviewHex ?? 'var(--accent)' }}
-          />
-          <Pipette size={13} style={{ color: 'var(--accent)' }} />
-          <span className="font-mono text-xs font-bold" style={{ color: 'var(--text-main)' }}>
-            {eyedropperPreviewHex ?? '#......'}
-          </span>
-          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            Click anywhere on screen to pick • Esc to cancel
-          </span>
-        </div>
-      )}
-
-      {toast && !eyedropperTarget && (
+      {toast && (
         <div
           className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full text-xs font-semibold text-white shadow-lg pointer-events-none"
           style={{ background: 'var(--accent)' }}

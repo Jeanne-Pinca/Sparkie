@@ -8,7 +8,6 @@ export function isTauriRuntime(): boolean {
 
 /**
  * Pins or unpins the standalone Sparkie window on top of all other apps (PureRef style).
- * Returns true if native pinning succeeded, false if running in a browser tab.
  */
 export async function setWindowAlwaysOnTop(pinned: boolean): Promise<boolean> {
   if (!isTauriRuntime()) {
@@ -19,19 +18,26 @@ export async function setWindowAlwaysOnTop(pinned: boolean): Promise<boolean> {
   return true;
 }
 
-export interface ScreenCursorSample {
-  hex: string;
-  mouse_down: boolean;
-  escape_down: boolean;
+/**
+ * Opens an invisible-freeze native Win32 fullscreen eyedropper overlay (Sparkie's main window
+ * NEVER resizes, moves, or flickers!). Returns the picked #RRGGBB hex or null if cancelled.
+ */
+export async function pickScreenColorNative(releaseAltToPick: boolean): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string | null>('pick_screen_color_native', { releaseAltToPick });
 }
 
 /**
- * Samples the exact pixel color under the OS cursor anywhere on screen (Tauri Windows native).
+ * Opens a URL in the user's OS default browser (e.g. Brave, Chrome, Firefox).
  */
-export async function sampleScreenCursor(): Promise<ScreenCursorSample | null> {
-  if (!isTauriRuntime()) return null;
-  const { invoke } = await import('@tauri-apps/api/core');
-  return invoke<ScreenCursorSample>('sample_screen_cursor');
+export async function openInDefaultBrowser(url: string): Promise<void> {
+  if (isTauriRuntime()) {
+    const { invoke } = await import('@tauri-apps/api/core');
+    await invoke('open_in_default_browser', { url });
+    return;
+  }
+  window.open(url, '_blank', 'noopener,noreferrer');
 }
 
 /**

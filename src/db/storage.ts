@@ -1,17 +1,19 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { CanvasItem, StrokeItem, ThemeName, Viewport } from '../types/canvas';
+import type { CanvasItem, Layer, StrokeItem, ThemeName, Viewport } from '../types/canvas';
 
 export interface BoardRecord {
   id: string;
   name: string;
   items: CanvasItem[];
   strokes: StrokeItem[];
+  layers?: Layer[];
   viewport: Viewport;
   theme: ThemeName;
   stabilization?: number;
   showDotGrid?: boolean;
   showBrushCursor?: boolean;
   allowPenToType?: boolean;
+  autoSaveMode?: 'instant' | '30min';
   updatedAt: number;
 }
 

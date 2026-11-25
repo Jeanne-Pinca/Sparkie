@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { Bold, GripHorizontal } from 'lucide-react';
+import { Bold } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
 import { useCanvasStore } from '../store/useCanvasStore';
 import type { TextItem } from '../types/canvas';
@@ -43,19 +43,9 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
         {/* Compact Floating Format Bar when selected */}
         {isSelected && (
           <div
-            className="absolute -top-9 left-0 flex items-center gap-1 px-1.5 py-1 rounded-xl border shadow-md z-30"
+            className="absolute -top-9 left-5 flex items-center gap-1 px-1.5 py-1 rounded-xl border shadow-md z-30"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
-            <div
-              className="px-1 cursor-grab active:cursor-grabbing flex items-center"
-              style={{ color: 'var(--text-muted)' }}
-              title="Drag to move text"
-            >
-              <GripHorizontal size={13} />
-            </div>
-
-            <div className="w-px h-3.5" style={{ background: 'var(--border-subtle)' }} />
-
             {FONT_SIZES.map((fs) => (
               <button
                 key={fs.label}

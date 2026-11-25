@@ -2,15 +2,50 @@ import React from 'react';
 import { Copy } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
 import { useCanvasStore } from '../store/useCanvasStore';
-import type { SwatchItem } from '../types/canvas';
+import { getColorName } from '../utils/colorNames';
+import type { PaletteItem, SwatchItem } from '../types/canvas';
 
 /**
  * Milanote / Pantone-style standalone color chip card.
- * Created by dragging a swatch out of a PaletteCard onto the canvas.
+ * Drag out of a PaletteCard to create, or drag back onto any PaletteCard to dock it back in!
  */
 export const SwatchCard: React.FC<{ item: SwatchItem }> = ({ item }) => {
   const updateItem = useCanvasStore((s) => s.updateItem);
+  const setDockTargetPaletteId = useCanvasStore((s) => s.setDockTargetPaletteId);
+  const dockSwatchIntoPalette = useCanvasStore((s) => s.dockSwatchIntoPalette);
   const showToast = useCanvasStore((s) => s.showToast);
+
+  const findOverlappingPalette = (x: number, y: number): PaletteItem | undefined => {
+    const cx = x + item.width / 2;
+    const cy = y + item.height / 2;
+    const allItems = useCanvasStore.getState().items;
+    return allItems.find(
+      (it): it is PaletteItem =>
+        it.type === 'palette' &&
+        cx >= it.x - 12 &&
+        cx <= it.x + it.width + 12 &&
+        cy >= it.y - 12 &&
+        cy <= it.y + it.height + 12
+    );
+  };
+
+  const handleDragMove = (x: number, y: number) => {
+    const hit = findOverlappingPalette(x, y);
+    const current = useCanvasStore.getState().dockTargetPaletteId;
+    const nextId = hit ? hit.id : null;
+    if (current !== nextId) {
+      setDockTargetPaletteId(nextId);
+    }
+  };
+
+  const handleDragEnd = (x: number, y: number) => {
+    const hit = findOverlappingPalette(x, y);
+    if (hit) {
+      dockSwatchIntoPalette(item.id, hit.id);
+    } else {
+      setDockTargetPaletteId(null);
+    }
+  };
 
   const copyHex = () => {
     navigator.clipboard?.writeText(item.hex).catch(() => {});
@@ -18,7 +53,13 @@ export const SwatchCard: React.FC<{ item: SwatchItem }> = ({ item }) => {
   };
 
   return (
-    <CanvasCard item={item} minWidth={104} minHeight={132}>
+    <CanvasCard
+      item={item}
+      minWidth={104}
+      minHeight={132}
+      onCardDragMove={handleDragMove}
+      onCardDragEnd={handleDragEnd}
+    >
       <div className="w-full h-full flex flex-col overflow-hidden rounded-2xl">
         {/* Big Pantone Color Block */}
         <div
@@ -32,7 +73,10 @@ export const SwatchCard: React.FC<{ item: SwatchItem }> = ({ item }) => {
             <input
               type="color"
               value={item.hex}
-              onChange={(e) => updateItem(item.id, { hex: e.target.value.toUpperCase() })}
+              onChange={(e) => {
+                const nextHex = e.target.value.toUpperCase();
+                updateItem(item.id, { hex: nextHex, label: getColorName(nextHex) });
+              }}
               className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
             />
             <span className="w-3 h-3 rounded-full border border-black/20" style={{ background: item.hex }} />

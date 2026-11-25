@@ -1,7 +1,7 @@
 {
   "name": "sparkie",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Made by an artist; for artists — a visual note-taking, reference & sketchbook canvas.",
   "type": "module",
   "scripts": {
@@ -15,6 +15,7 @@
     "dexie": "^4.0.11",
     "lucide-react": "^0.469.0",
     "perfect-freehand": "^1.2.2",
+    "polygon-clipping": "^0.15.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "zustand": "^5.0.3"

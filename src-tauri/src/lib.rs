@@ -1,79 +1,571 @@
-use serde::Serialize;
-
-#[derive(Serialize)]
-struct CursorSample {
-    hex: String,
-    mouse_down: bool,
-    escape_down: bool,
-}
-
 #[cfg(target_os = "windows")]
 mod win_eyedropper {
+    use std::cell::RefCell;
+
+    const SRCCOPY: u32 = 0x00CC0020;
+    const SM_CXSCREEN: i32 = 0;
+    const SM_CYSCREEN: i32 = 1;
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_VISIBLE: u32 = 0x1000_0000;
+    const WS_EX_TOPMOST: u32 = 0x0000_0008;
+    const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+
+    const WM_DESTROY: u32 = 0x0002;
+    const WM_PAINT: u32 = 0x000F;
+    const WM_ERASEBKGND: u32 = 0x0014;
+    const WM_SETCURSOR: u32 = 0x0020;
+    const WM_KEYDOWN: u32 = 0x0100;
+    const WM_KEYUP: u32 = 0x0101;
+    const WM_SYSKEYDOWN: u32 = 0x0104;
+    const WM_SYSKEYUP: u32 = 0x0105;
+    const WM_MOUSEMOVE: u32 = 0x0200;
+    const WM_LBUTTONDOWN: u32 = 0x0201;
+    const WM_RBUTTONDOWN: u32 = 0x0204;
+    const WM_POINTERDOWN: u32 = 0x0246;
+    const WM_TIMER: u32 = 0x0113;
+
+    const VK_ESCAPE: usize = 0x1B;
+    const VK_TAB: usize = 0x09;
+    const VK_MENU: usize = 0x12; // Alt key
+    const IDC_CROSS: isize = 32515;
+
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Point {
         x: i32,
         y: i32,
     }
 
+    #[repr(C)]
+    struct Rect {
+        left: i32,
+        top: i32,
+        right: i32,
+        bottom: i32,
+    }
+
+    #[repr(C)]
+    struct PaintStruct {
+        hdc: isize,
+        f_erase: i32,
+        rc_paint: Rect,
+        f_restore: i32,
+        f_inc_update: i32,
+        rgb_reserved: [u8; 32],
+    }
+
+    #[repr(C)]
+    struct Msg {
+        hwnd: isize,
+        message: u32,
+        w_param: usize,
+        l_param: isize,
+        time: u32,
+        pt: Point,
+        l_private: u32,
+    }
+
+    #[repr(C)]
+    struct WndClassW {
+        style: u32,
+        lpfn_wnd_proc: extern "system" fn(isize, u32, usize, isize) -> isize,
+        cb_cls_extra: i32,
+        cb_wnd_extra: i32,
+        h_instance: isize,
+        h_icon: isize,
+        h_cursor: isize,
+        hbr_background: isize,
+        lpsz_menu_name: *const u16,
+        lpsz_class_name: *const u16,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetModuleHandleW(lp_module_name: *const u16) -> isize;
+    }
+
     #[link(name = "user32")]
     extern "system" {
-        fn GetCursorPos(lp_point: *mut Point) -> i32;
+        fn GetSystemMetrics(n_index: i32) -> i32;
         fn GetDC(hwnd: isize) -> isize;
         fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+        fn GetCursorPos(lp_point: *mut Point) -> i32;
         fn GetAsyncKeyState(vkey: i32) -> i16;
+        fn LoadCursorW(h_instance: isize, lp_cursor_name: isize) -> isize;
+        fn SetCursor(h_cursor: isize) -> isize;
+        fn RegisterClassW(lp_wnd_class: *const WndClassW) -> u16;
+        fn CreateWindowExW(
+            dw_ex_style: u32,
+            lp_class_name: *const u16,
+            lp_window_name: *const u16,
+            dw_style: u32,
+            x: i32,
+            y: i32,
+            n_width: i32,
+            n_height: i32,
+            h_wnd_parent: isize,
+            h_menu: isize,
+            h_instance: isize,
+            lp_param: isize,
+        ) -> isize;
+        fn SetForegroundWindow(hwnd: isize) -> i32;
+        fn SetCapture(hwnd: isize) -> isize;
+        fn ReleaseCapture() -> i32;
+        fn InvalidateRect(hwnd: isize, lp_rect: *const Rect, b_erase: i32) -> i32;
+        fn BeginPaint(hwnd: isize, lp_paint: *mut PaintStruct) -> isize;
+        fn EndPaint(hwnd: isize, lp_paint: *const PaintStruct) -> i32;
+        fn GetMessageW(lp_msg: *mut Msg, hwnd: isize, min: u32, max: u32) -> i32;
+        fn TranslateMessage(lp_msg: *const Msg) -> i32;
+        fn DispatchMessageW(lp_msg: *const Msg) -> isize;
+        fn PostQuitMessage(n_exit_code: i32);
+        fn DestroyWindow(hwnd: isize) -> i32;
+        fn DefWindowProcW(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize;
+        fn SetTimer(hwnd: isize, n_id: usize, u_elapse: u32, lp_timer_func: isize) -> usize;
+        fn KillTimer(hwnd: isize, u_id: usize) -> i32;
+        fn FillRect(hdc: isize, lprc: *const Rect, hbr: isize) -> i32;
+        fn FrameRect(hdc: isize, lprc: *const Rect, hbr: isize) -> i32;
     }
 
     #[link(name = "gdi32")]
     extern "system" {
+        fn CreateCompatibleDC(hdc: isize) -> isize;
+        fn CreateCompatibleBitmap(hdc: isize, cx: i32, cy: i32) -> isize;
+        fn SelectObject(hdc: isize, h: isize) -> isize;
+        fn BitBlt(
+            hdc_dest: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            hdc_src: isize,
+            x1: i32,
+            y1: i32,
+            rop: u32,
+        ) -> i32;
+        fn StretchBlt(
+            hdc_dest: isize,
+            x_dest: i32,
+            y_dest: i32,
+            w_dest: i32,
+            h_dest: i32,
+            hdc_src: isize,
+            x_src: i32,
+            y_src: i32,
+            w_src: i32,
+            h_src: i32,
+            rop: u32,
+        ) -> i32;
         fn GetPixel(hdc: isize, x: i32, y: i32) -> u32;
+        fn CreateSolidBrush(color: u32) -> isize;
+        fn DeleteObject(ho: isize) -> i32;
+        fn DeleteDC(hdc: isize) -> i32;
     }
 
-    pub fn sample() -> Result<super::CursorSample, String> {
-        unsafe {
-            let mut pt = Point { x: 0, y: 0 };
-            if GetCursorPos(&mut pt) == 0 {
-                return Err("Failed to read cursor position".into());
+    struct OverlayState {
+        hdc_snap: isize,
+        hdc_buf: isize,
+        width: i32,
+        height: i32,
+        cursor_x: i32,
+        cursor_y: i32,
+        release_alt_to_pick: bool,
+        picked: Option<String>,
+    }
+
+    thread_local! {
+        static STATE: RefCell<Option<OverlayState>> = const { RefCell::new(None) };
+    }
+
+    fn sample_hex(hdc_snap: isize, x: i32, y: i32, w: i32, h: i32) -> String {
+        let cx = x.clamp(0, w - 1);
+        let cy = y.clamp(0, h - 1);
+        let c = unsafe { GetPixel(hdc_snap, cx, cy) };
+        let r = c & 0xFF;
+        let g = (c >> 8) & 0xFF;
+        let b = (c >> 16) & 0xFF;
+        format!("#{:02X}{:02X}{:02X}", r, g, b)
+    }
+
+    extern "system" fn wnd_proc(hwnd: isize, msg: u32, w_param: usize, l_param: isize) -> isize {
+        match msg {
+            WM_ERASEBKGND => 1, // Zero background flash!
+            WM_SETCURSOR => {
+                unsafe {
+                    SetCursor(LoadCursorW(0, IDC_CROSS));
+                }
+                1
             }
-            let hdc = GetDC(0);
-            if hdc == 0 {
+            WM_PAINT => {
+                unsafe {
+                    let mut ps: PaintStruct = std::mem::zeroed();
+                    let hdc = BeginPaint(hwnd, &mut ps);
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow().as_ref() {
+                            // Double-buffered paint: copy frozen screen + zoomed 11x11 pixel loupe!
+                            BitBlt(st.hdc_buf, 0, 0, st.width, st.height, st.hdc_snap, 0, 0, SRCCOPY);
+
+                            let loupe_size = 99;
+                            let ox = if st.cursor_x > st.width - 140 { -loupe_size - 24 } else { 24 };
+                            let oy = if st.cursor_y > st.height - 140 { -loupe_size - 24 } else { 24 };
+                            let lx = st.cursor_x + ox;
+                            let ly = st.cursor_y + oy;
+
+                            // Outer border frame
+                            let outer = Rect {
+                                left: lx - 3,
+                                top: ly - 3,
+                                right: lx + loupe_size + 3,
+                                bottom: ly + loupe_size + 3,
+                            };
+                            let dark_br = CreateSolidBrush(0x001E1C1C);
+                            FillRect(st.hdc_buf, &outer, dark_br);
+                            DeleteObject(dark_br);
+
+                            // Zoomed 11x11 pixels around exact cursor
+                            StretchBlt(
+                                st.hdc_buf,
+                                lx,
+                                ly,
+                                loupe_size,
+                                loupe_size,
+                                st.hdc_snap,
+                                (st.cursor_x - 5).clamp(0, st.width - 11),
+                                (st.cursor_y - 5).clamp(0, st.height - 11),
+                                11,
+                                11,
+                                SRCCOPY,
+                            );
+
+                            // Center pixel highlight box
+                            let cell_px = loupe_size / 11;
+                            let center_rc = Rect {
+                                left: lx + 5 * cell_px,
+                                top: ly + 5 * cell_px,
+                                right: lx + 6 * cell_px,
+                                bottom: ly + 6 * cell_px,
+                            };
+                            let white_br = CreateSolidBrush(0x00FFFFFF);
+                            FrameRect(st.hdc_buf, &center_rc, white_br);
+                            DeleteObject(white_br);
+
+                            // Blit finished frame to screen in one atomic call
+                            BitBlt(hdc, 0, 0, st.width, st.height, st.hdc_buf, 0, 0, SRCCOPY);
+                        }
+                    });
+                    EndPaint(hwnd, &ps);
+                }
+                0
+            }
+            WM_MOUSEMOVE => {
+                let x = (l_param & 0xFFFF) as i16 as i32;
+                let y = ((l_param >> 16) & 0xFFFF) as i16 as i32;
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        st.cursor_x = x;
+                        st.cursor_y = y;
+                    }
+                });
+                unsafe {
+                    InvalidateRect(hwnd, std::ptr::null(), 0);
+                }
+                0
+            }
+            WM_LBUTTONDOWN | WM_POINTERDOWN => {
+                let mut pt = Point { x: 0, y: 0 };
+                unsafe { GetCursorPos(&mut pt) };
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        st.picked = Some(sample_hex(st.hdc_snap, pt.x, pt.y, st.width, st.height));
+                    }
+                });
+                unsafe {
+                    ReleaseCapture();
+                    DestroyWindow(hwnd);
+                }
+                0
+            }
+            WM_RBUTTONDOWN => {
+                unsafe {
+                    ReleaseCapture();
+                    DestroyWindow(hwnd);
+                }
+                0
+            }
+            WM_KEYDOWN | WM_SYSKEYDOWN => {
+                if w_param == VK_ESCAPE || w_param == VK_TAB {
+                    unsafe {
+                        ReleaseCapture();
+                        DestroyWindow(hwnd);
+                    }
+                }
+                0
+            }
+            WM_KEYUP | WM_SYSKEYUP => {
+                if w_param == VK_MENU {
+                    let mut should_close = false;
+                    STATE.with(|cell| {
+                        if let Some(st) = cell.borrow_mut().as_mut() {
+                            if st.release_alt_to_pick {
+                                st.picked = Some(sample_hex(
+                                    st.hdc_snap,
+                                    st.cursor_x,
+                                    st.cursor_y,
+                                    st.width,
+                                    st.height,
+                                ));
+                                should_close = true;
+                            }
+                        }
+                    });
+                    if should_close {
+                        unsafe {
+                            ReleaseCapture();
+                            DestroyWindow(hwnd);
+                        }
+                    }
+                }
+                0
+            }
+            WM_TIMER => {
+                // Backup check for Alt release in case window focus changed
+                let alt_down = unsafe { (GetAsyncKeyState(VK_MENU as i32) as u16 & 0x8000) != 0 };
+                let mut should_close = false;
+                STATE.with(|cell| {
+                    if let Some(st) = cell.borrow_mut().as_mut() {
+                        if st.release_alt_to_pick && !alt_down {
+                            let mut pt = Point { x: st.cursor_x, y: st.cursor_y };
+                            unsafe { GetCursorPos(&mut pt) };
+                            st.picked = Some(sample_hex(st.hdc_snap, pt.x, pt.y, st.width, st.height));
+                            should_close = true;
+                        }
+                    }
+                });
+                if should_close {
+                    unsafe {
+                        ReleaseCapture();
+                        DestroyWindow(hwnd);
+                    }
+                }
+                0
+            }
+            WM_DESTROY => {
+                unsafe {
+                    KillTimer(hwnd, 1);
+                    PostQuitMessage(0);
+                }
+                0
+            }
+            _ => unsafe { DefWindowProcW(hwnd, msg, w_param, l_param) },
+        }
+    }
+
+    /// Opens an invisible-freeze native Win32 overlay over the entire monitor (Sparkie never resizes or flickers!).
+    pub fn pick_color(release_alt_to_pick: bool) -> Result<Option<String>, String> {
+        std::thread::spawn(move || unsafe {
+            let sw = GetSystemMetrics(SM_CXSCREEN);
+            let sh = GetSystemMetrics(SM_CYSCREEN);
+            if sw <= 0 || sh <= 0 {
+                return Err("Invalid screen size".into());
+            }
+
+            let hdc_screen = GetDC(0);
+            if hdc_screen == 0 {
                 return Err("Failed to acquire screen DC".into());
             }
-            let color = GetPixel(hdc, pt.x, pt.y);
-            ReleaseDC(0, hdc);
 
-            let r = color & 0xFF;
-            let g = (color >> 8) & 0xFF;
-            let b = (color >> 16) & 0xFF;
+            // Capture exact screen snapshot into memory bitmap
+            let hdc_snap = CreateCompatibleDC(hdc_screen);
+            let hbm_snap = CreateCompatibleBitmap(hdc_screen, sw, sh);
+            let old_snap = SelectObject(hdc_snap, hbm_snap);
+            BitBlt(hdc_snap, 0, 0, sw, sh, hdc_screen, 0, 0, SRCCOPY);
 
-            // VK_LBUTTON = 0x01, VK_ESCAPE = 0x1B
-            let mouse_down = (GetAsyncKeyState(0x01) as u16 & 0x8000) != 0;
-            let escape_down = (GetAsyncKeyState(0x1B) as u16 & 0x8000) != 0;
+            // Backbuffer for flicker-free loupe drawing
+            let hdc_buf = CreateCompatibleDC(hdc_screen);
+            let hbm_buf = CreateCompatibleBitmap(hdc_screen, sw, sh);
+            let old_buf = SelectObject(hdc_buf, hbm_buf);
 
-            Ok(super::CursorSample {
-                hex: format!("#{:02X}{:02X}{:02X}", r, g, b),
-                mouse_down,
-                escape_down,
-            })
-        }
+            ReleaseDC(0, hdc_screen);
+
+            let mut pt = Point { x: sw / 2, y: sh / 2 };
+            GetCursorPos(&mut pt);
+
+            STATE.with(|cell| {
+                *cell.borrow_mut() = Some(OverlayState {
+                    hdc_snap,
+                    hdc_buf,
+                    width: sw,
+                    height: sh,
+                    cursor_x: pt.x,
+                    cursor_y: pt.y,
+                    release_alt_to_pick,
+                    picked: None,
+                });
+            });
+
+            let h_instance = GetModuleHandleW(std::ptr::null());
+            let class_name: Vec<u16> = "SparkieEyedropperOverlay\0".encode_utf16().collect();
+            let wc = WndClassW {
+                style: 0,
+                lpfn_wnd_proc: wnd_proc,
+                cb_cls_extra: 0,
+                cb_wnd_extra: 0,
+                h_instance,
+                h_icon: 0,
+                h_cursor: LoadCursorW(0, IDC_CROSS),
+                hbr_background: 0,
+                lpsz_menu_name: std::ptr::null(),
+                lpsz_class_name: class_name.as_ptr(),
+            };
+            RegisterClassW(&wc);
+
+            let title: Vec<u16> = "\0".encode_utf16().collect();
+            let hwnd = CreateWindowExW(
+                WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
+                class_name.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP | WS_VISIBLE,
+                0,
+                0,
+                sw,
+                sh,
+                0,
+                0,
+                h_instance,
+                0,
+            );
+
+            if hwnd != 0 {
+                SetForegroundWindow(hwnd);
+                SetCapture(hwnd);
+                SetCursor(LoadCursorW(0, IDC_CROSS));
+                if release_alt_to_pick {
+                    SetTimer(hwnd, 1, 25, 0);
+                }
+
+                let mut msg: Msg = std::mem::zeroed();
+                while GetMessageW(&mut msg, 0, 0, 0) > 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+            }
+
+            let result = STATE.with(|cell| cell.borrow_mut().take().and_then(|s| s.picked));
+
+            SelectObject(hdc_buf, old_buf);
+            DeleteObject(hbm_buf);
+            DeleteDC(hdc_buf);
+
+            SelectObject(hdc_snap, old_snap);
+            DeleteObject(hbm_snap);
+            DeleteDC(hdc_snap);
+
+            Ok(result)
+        })
+        .join()
+        .map_err(|_| "Eyedropper thread panicked".to_string())?
     }
 }
 
 #[tauri::command]
-fn sample_screen_cursor() -> Result<CursorSample, String> {
+async fn pick_screen_color_native(release_alt_to_pick: bool) -> Result<Option<String>, String> {
     #[cfg(target_os = "windows")]
     {
-        win_eyedropper::sample()
+        tauri::async_runtime::spawn_blocking(move || win_eyedropper::pick_color(release_alt_to_pick))
+            .await
+            .map_err(|e| e.to_string())?
     }
     #[cfg(not(target_os = "windows"))]
     {
+        let _ = release_alt_to_pick;
         Err("Native screen eyedropper is currently implemented for Windows".into())
+    }
+}
+
+#[tauri::command]
+fn open_in_default_browser(url: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", &url])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Opening default browser is currently configured for Windows".into())
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_tablet {
+    const TABLET_DISABLE_PRESSANDHOLD: isize = 0x0000_0001;
+    const TABLET_DISABLE_PENTAPFEEDBACK: isize = 0x0000_0008;
+    const TABLET_DISABLE_PENBARRELFEEDBACK: isize = 0x0000_0010;
+    const TABLET_DISABLE_FLICKS: isize = 0x0001_0000;
+    const TABLET_FLAGS: isize = TABLET_DISABLE_PRESSANDHOLD
+        | TABLET_DISABLE_PENTAPFEEDBACK
+        | TABLET_DISABLE_PENBARRELFEEDBACK
+        | TABLET_DISABLE_FLICKS;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetPropW(hwnd: isize, lp_string: *const u16, h_data: isize) -> i32;
+        fn EnumChildWindows(
+            hwnd_parent: isize,
+            lp_enum_func: extern "system" fn(isize, isize) -> i32,
+            l_param: isize,
+        ) -> i32;
+    }
+
+    fn apply_to_hwnd(hwnd: isize) {
+        let prop_name: Vec<u16> = "MicrosoftTabletPenServiceProperty\0"
+            .encode_utf16()
+            .collect();
+        unsafe {
+            SetPropW(hwnd, prop_name.as_ptr(), TABLET_FLAGS);
+        }
+    }
+
+    extern "system" fn enum_child_proc(hwnd: isize, _l_param: isize) -> i32 {
+        apply_to_hwnd(hwnd);
+        1
+    }
+
+    pub fn disable_ink_gestures(hwnd: isize) {
+        apply_to_hwnd(hwnd);
+        unsafe {
+            EnumChildWindows(hwnd, enum_child_proc, 0);
+        }
     }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![sample_screen_cursor])
+        .setup(|app| {
+            #[cfg(target_os = "windows")]
+            {
+                use tauri::Manager;
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Ok(hwnd) = window.hwnd() {
+                        let raw_hwnd = hwnd.0 as isize;
+                        win_tablet::disable_ink_gestures(raw_hwnd);
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(600));
+                            win_tablet::disable_ink_gestures(raw_hwnd);
+                            std::thread::sleep(std::time::Duration::from_millis(1200));
+                            win_tablet::disable_ink_gestures(raw_hwnd);
+                        });
+                    }
+                }
+            }
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            pick_screen_color_native,
+            open_in_default_browser
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Sparkie");
 }

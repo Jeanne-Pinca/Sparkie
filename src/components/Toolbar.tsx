@@ -5,6 +5,7 @@ import {
   Hand,
   Highlighter,
   ImagePlus,
+  Lasso,
   MoreHorizontal,
   MousePointer2,
   Palette,
@@ -33,6 +34,7 @@ export const Toolbar: React.FC = () => {
   const brushColor = useCanvasStore((s) => s.brushColor);
   const brushSize = useCanvasStore((s) => s.brushSize);
   const brushOpacity = useCanvasStore((s) => s.brushOpacity);
+  const brushHardness = useCanvasStore((s) => s.brushHardness);
   const presetColors = useCanvasStore((s) => s.presetColors);
   const primaryColor = useCanvasStore((s) => s.primaryColor);
   const secondaryColor = useCanvasStore((s) => s.secondaryColor);
@@ -45,6 +47,7 @@ export const Toolbar: React.FC = () => {
   const setBrushColor = useCanvasStore((s) => s.setBrushColor);
   const setBrushSize = useCanvasStore((s) => s.setBrushSize);
   const setBrushOpacity = useCanvasStore((s) => s.setBrushOpacity);
+  const setBrushHardness = useCanvasStore((s) => s.setBrushHardness);
   const setPresetColor = useCanvasStore((s) => s.setPresetColor);
   const selectColorSlot = useCanvasStore((s) => s.selectColorSlot);
   const swapColorSlots = useCanvasStore((s) => s.swapColorSlots);
@@ -177,10 +180,10 @@ export const Toolbar: React.FC = () => {
               {openBrushPopover === 'fountain'
                 ? 'Ballpoint Pen'
                 : openBrushPopover === 'soft'
-                ? 'Soft Brush'
-                : openBrushPopover === 'eraser'
-                ? 'Eraser Settings'
-                : `${openBrushPopover} Settings`}
+                  ? 'Soft Brush'
+                  : openBrushPopover === 'eraser'
+                    ? 'Eraser Settings'
+                    : `${openBrushPopover} Settings`}
             </span>
             <button
               type="button"
@@ -253,6 +256,23 @@ export const Toolbar: React.FC = () => {
               />
             </div>
           )}
+
+          {openBrushPopover === 'soft' && (
+            <div className="flex flex-col gap-1">
+              <div className="flex justify-between text-[11px]">
+                <span style={{ color: 'var(--text-muted)' }}>Hardness</span>
+                <span className="font-mono font-semibold">{Math.round(brushHardness * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={Math.round(brushHardness * 100)}
+                onChange={(e) => setBrushHardness(Number(e.target.value) / 100)}
+                className="w-full accent-[var(--accent)]"
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -284,6 +304,12 @@ export const Toolbar: React.FC = () => {
       <div className="glass-panel rounded-2xl px-2.5 py-2 flex items-center gap-1 max-w-[96vw] overflow-x-auto">
         <ToolBtn id="select" label="Select" icon={<MousePointer2 size={14} />} />
         <ToolBtn id="hand" label="Pan" icon={<Hand size={14} />} />
+        <ToolBtn
+          id="lasso"
+          label="Lasso"
+          icon={<Lasso size={14} />}
+          hint="Lasso Selection (Fill, Backspace to Erase, Ctrl+D to Deselect)"
+        />
 
         <div className="w-px h-5 mx-1 shrink-0" style={{ background: 'var(--border-subtle)' }} />
 

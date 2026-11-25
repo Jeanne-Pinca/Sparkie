@@ -1,114 +1,223 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, GripHorizontal, GripVertical, Pipette, Plus, X } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
 import { useCanvasStore } from '../store/useCanvasStore';
+import { getColorName } from '../utils/colorNames';
 import type { ColorSwatch, PaletteItem } from '../types/canvas';
 
-interface TearOffGhost {
+interface SwatchDragState {
   swatch: ColorSwatch;
+  index: number;
   clientX: number;
   clientY: number;
-  startX: number;
-  startY: number;
-  active: boolean;
+  poppedOut: boolean;
 }
 
+const POP_OUT_THRESHOLD_PX = 24;
+
 export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
+  const cardBodyRef = useRef<HTMLDivElement>(null);
+  const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const dragRef = useRef<SwatchDragState | null>(null);
+  const historyPushedRef = useRef(false);
+
+  const dockTargetPaletteId = useCanvasStore((s) => s.dockTargetPaletteId);
   const updateItem = useCanvasStore((s) => s.updateItem);
   const addSwatchCard = useCanvasStore((s) => s.addSwatchCard);
+  const pushHistory = useCanvasStore((s) => s.pushHistory);
   const startEyedropper = useCanvasStore((s) => s.startEyedropper);
   const showToast = useCanvasStore((s) => s.showToast);
 
-  const [ghost, setGhost] = useState<TearOffGhost | null>(null);
+  const [dragUI, setDragUI] = useState<SwatchDragState | null>(null);
+
+  const isDockTarget = dockTargetPaletteId === item.id;
 
   const copyHex = (hex: string) => {
     navigator.clipboard?.writeText(hex).catch(() => {});
     showToast(`Copied ${hex}`);
   };
 
-  const updateSwatch = (swatchId: string, hex: string) => {
+  const updateSwatch = (swatchId: string, patch: Partial<ColorSwatch>) => {
     const next = item.swatches.map((sw) =>
-      sw.id === swatchId ? { ...sw, hex: hex.toUpperCase() } : sw
+      sw.id === swatchId
+        ? { ...sw, ...patch, hex: patch.hex ? patch.hex.toUpperCase() : sw.hex }
+        : sw
     );
     updateItem(item.id, { swatches: next });
   };
 
   const addSwatch = (hex = '#F4A2B8') => {
+    pushHistory();
     const next = [
       ...item.swatches,
-      { id: `${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, hex, label: 'Color' },
+      {
+        id: `${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+        hex,
+        label: getColorName(hex),
+      },
     ];
     updateItem(item.id, {
       swatches: next,
-      height: Math.max(item.height, 114 + next.length * 44),
+      height: Math.max(item.height, 114 + next.length * 46),
     });
   };
 
   const removeSwatch = (swatchId: string) => {
-    if (item.swatches.length <= 1) return;
+    pushHistory();
     updateItem(item.id, {
       swatches: item.swatches.filter((sw) => sw.id !== swatchId),
     });
   };
 
-  // Drag a swatch out of the palette card to spawn a Pantone-style SwatchCard!
-  const handleTearStart = (e: React.PointerEvent, swatch: ColorSwatch) => {
+  // Global window pointer listeners so DOM reorders & XP-Pen stylus drags NEVER lose capture!
+  useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current) return;
+
+      const rect = cardBodyRef.current?.getBoundingClientRect();
+      let isOutside = false;
+      if (rect) {
+        isOutside =
+          e.clientX < rect.left - POP_OUT_THRESHOLD_PX ||
+          e.clientX > rect.right + POP_OUT_THRESHOLD_PX ||
+          e.clientY < rect.top - POP_OUT_THRESHOLD_PX ||
+          e.clientY > rect.bottom + POP_OUT_THRESHOLD_PX;
+      }
+
+      const latestPalette = useCanvasStore
+        .getState()
+        .items.find((it): it is PaletteItem => it.id === item.id && it.type === 'palette');
+      const swatches = latestPalette?.swatches ?? item.swatches;
+
+      if (!isOutside) {
+        let targetIdx = current.index;
+        for (let i = 0; i < swatches.length; i++) {
+          const rowEl = rowRefs.current[i];
+          if (!rowEl) continue;
+          const r = rowEl.getBoundingClientRect();
+          const midY = r.top + r.height / 2;
+          if (e.clientY < midY) {
+            targetIdx = i;
+            break;
+          }
+          targetIdx = i;
+        }
+
+        if (targetIdx !== current.index) {
+          if (!historyPushedRef.current) {
+            pushHistory();
+            historyPushedRef.current = true;
+          }
+          const reordered = [...swatches];
+          const [moved] = reordered.splice(current.index, 1);
+          if (moved) {
+            reordered.splice(targetIdx, 0, moved);
+            updateItem(item.id, { swatches: reordered });
+            const nextState: SwatchDragState = {
+              ...current,
+              index: targetIdx,
+              clientX: e.clientX,
+              clientY: e.clientY,
+              poppedOut: false,
+            };
+            dragRef.current = nextState;
+            setDragUI(nextState);
+            return;
+          }
+        }
+      }
+
+      const nextState: SwatchDragState = {
+        ...current,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        poppedOut: isOutside,
+      };
+      dragRef.current = nextState;
+      setDragUI(nextState);
+    };
+
+    const onUp = (e: PointerEvent) => {
+      const current = dragRef.current;
+      if (!current) return;
+      dragRef.current = null;
+      setDragUI(null);
+
+      if (current.poppedOut) {
+        const state = useCanvasStore.getState();
+        const vp = state.viewport;
+        const wx = (e.clientX - vp.x) / vp.zoom - 63;
+        const wy = (e.clientY - 48 - vp.y) / vp.zoom - 82;
+
+        const latestPalette = state.items.find(
+          (it): it is PaletteItem => it.id === item.id && it.type === 'palette'
+        );
+        if (latestPalette) {
+          updateItem(item.id, {
+            swatches: latestPalette.swatches.filter((sw) => sw.id !== current.swatch.id),
+          });
+        }
+        addSwatchCard(current.swatch.hex, current.swatch.label, wx, wy);
+        showToast(`Popped out ${current.swatch.label || current.swatch.hex}`);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    return () => {
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+    };
+  }, [item.id, item.swatches, pushHistory, updateItem, addSwatchCard, showToast]);
+
+  const startSwatchDrag = (e: React.PointerEvent, swatch: ColorSwatch, index: number) => {
     e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    setGhost({
+    e.preventDefault();
+    historyPushedRef.current = false;
+    const initial: SwatchDragState = {
       swatch,
+      index,
       clientX: e.clientX,
       clientY: e.clientY,
-      startX: e.clientX,
-      startY: e.clientY,
-      active: false,
-    });
-  };
-
-  const handleTearMove = (e: React.PointerEvent) => {
-    if (!ghost) return;
-    e.stopPropagation();
-    const dist = Math.hypot(e.clientX - ghost.startX, e.clientY - ghost.startY);
-    setGhost({
-      ...ghost,
-      clientX: e.clientX,
-      clientY: e.clientY,
-      active: ghost.active || dist > 18,
-    });
-  };
-
-  const handleTearEnd = (e: React.PointerEvent) => {
-    if (!ghost) return;
-    e.stopPropagation();
-    if (ghost.active) {
-      const vp = useCanvasStore.getState().viewport;
-      // TopBar is 48px (h-12)
-      const canvasX = e.clientX;
-      const canvasY = e.clientY - 48;
-      const wx = (canvasX - vp.x) / vp.zoom - 63;
-      const wy = (canvasY - vp.y) / vp.zoom - 82;
-      addSwatchCard(ghost.swatch.hex, ghost.swatch.label, wx, wy);
-      showToast(`Popped out ${ghost.swatch.hex} Pantone card`);
-    }
-    setGhost(null);
+      poppedOut: false,
+    };
+    dragRef.current = initial;
+    setDragUI(initial);
   };
 
   return (
     <>
-      <CanvasCard item={item} minWidth={225} minHeight={185}>
-        <div className="w-full h-full flex flex-col overflow-hidden rounded-2xl">
+      <CanvasCard
+        item={item}
+        minWidth={240}
+        minHeight={185}
+        style={
+          isDockTarget
+            ? {
+                outline: '2.5px dashed var(--accent)',
+                outlineOffset: '4px',
+              }
+            : undefined
+        }
+      >
+        <div ref={cardBodyRef} className="w-full h-full flex flex-col overflow-hidden rounded-2xl">
           {/* Dedicated Top Drag Handle Bar */}
           <div
-            className="h-6 px-3 flex items-center justify-center gap-1 border-b shrink-0 cursor-grab active:cursor-grabbing"
+            className="h-6 px-3 flex items-center justify-center gap-1 border-b shrink-0 cursor-grab active:cursor-grabbing touch-none"
             style={{
-              background: 'var(--accent-soft)',
+              background: isDockTarget ? 'var(--accent)' : 'var(--accent-soft)',
               borderColor: 'var(--border-subtle)',
-              color: 'var(--accent)',
+              color: isDockTarget ? '#FFFFFF' : 'var(--accent)',
             }}
             title="Drag here to move palette"
           >
-            <GripHorizontal size={14} />
+            {isDockTarget ? (
+              <span className="text-[10px] font-bold tracking-wide">Drop swatch to dock ✦</span>
+            ) : (
+              <GripHorizontal size={14} />
+            )}
           </div>
 
           <div className="flex-1 p-3 flex flex-col gap-2 overflow-hidden">
@@ -143,81 +252,121 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
             </div>
 
             <div className="flex-1 flex flex-col gap-1.5 overflow-y-auto pr-0.5">
-              {item.swatches.map((sw) => (
+              {item.swatches.length === 0 ? (
                 <div
-                  key={sw.id}
-                  className="group flex items-center justify-between gap-1.5 p-1.5 rounded-xl border"
-                  style={{ borderColor: 'var(--border-subtle)' }}
+                  className="flex-1 rounded-xl border border-dashed flex items-center justify-center text-[11px] text-center px-3"
+                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
                 >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    {/* Tear-out Pantone Grip */}
-                    <div
-                      data-no-drag="true"
-                      onPointerDown={(e) => handleTearStart(e, sw)}
-                      onPointerMove={handleTearMove}
-                      onPointerUp={handleTearEnd}
-                      onPointerCancel={handleTearEnd}
-                      className="p-0.5 rounded cursor-grab active:cursor-grabbing opacity-45 group-hover:opacity-100 transition-opacity"
-                      style={{ color: 'var(--text-muted)' }}
-                      title="Drag out onto canvas as a Pantone card"
-                    >
-                      <GripVertical size={13} />
-                    </div>
-
-                    <label className="relative w-6 h-6 rounded-lg overflow-hidden shrink-0 cursor-pointer border border-black/10 art-visual">
-                      <input
-                        type="color"
-                        value={sw.hex}
-                        onChange={(e) => updateSwatch(sw.id, e.target.value)}
-                        className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
-                      />
-                      <span className="block w-full h-full" style={{ background: sw.hex }} />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => copyHex(sw.hex)}
-                      className="font-mono text-[11px] flex items-center gap-1 hover:underline"
-                      style={{ color: 'var(--text-main)' }}
-                      title="Click to copy hex"
-                    >
-                      <span>{sw.hex}</span>
-                      <Copy size={10} className="opacity-0 group-hover:opacity-60 transition-opacity" />
-                    </button>
-                  </div>
-
-                  {item.swatches.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => removeSwatch(sw.id)}
-                      className="opacity-0 group-hover:opacity-60 hover:!opacity-100 p-0.5"
-                      style={{ color: 'var(--text-muted)' }}
-                      title="Remove color"
-                    >
-                      <X size={12} />
-                    </button>
-                  )}
+                  Drag a Pantone swatch here or click +
                 </div>
-              ))}
+              ) : (
+                item.swatches.map((sw, idx) => {
+                  const isDraggingThis = dragUI?.swatch.id === sw.id;
+                  return (
+                    <div
+                      key={sw.id}
+                      ref={(el) => {
+                        rowRefs.current[idx] = el;
+                      }}
+                      data-no-drag="true"
+                      onPointerDown={(e) => {
+                        const t = e.target as HTMLElement;
+                        if (t.closest('button, input, label')) return;
+                        startSwatchDrag(e, sw, idx);
+                      }}
+                      className="group flex items-center justify-between gap-1.5 p-1.5 rounded-xl border transition-all touch-none cursor-grab active:cursor-grabbing"
+                      style={{
+                        borderColor: isDraggingThis ? 'var(--accent)' : 'var(--border-subtle)',
+                        background: isDraggingThis ? 'var(--accent-soft)' : 'transparent',
+                        opacity: isDraggingThis && dragUI?.poppedOut ? 0.35 : 1,
+                      }}
+                    >
+                      <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                        {/* Reorder / Pop-Out Grip */}
+                        <div
+                          data-no-drag="true"
+                          onPointerDown={(e) => startSwatchDrag(e, sw, idx)}
+                          className="px-1 py-1 rounded cursor-grab active:cursor-grabbing touch-none opacity-55 group-hover:opacity-100 transition-opacity shrink-0"
+                          style={{ color: 'var(--text-muted)' }}
+                          title="Drag up/down to reorder • Drag outside to pop out Pantone card"
+                        >
+                          <GripVertical size={14} />
+                        </div>
+
+                        <label className="relative w-6 h-6 rounded-lg overflow-hidden shrink-0 cursor-pointer border border-black/10 art-visual">
+                          <input
+                            type="color"
+                            value={sw.hex}
+                            onChange={(e) => {
+                              const nextHex = e.target.value.toUpperCase();
+                              updateSwatch(sw.id, { hex: nextHex, label: getColorName(nextHex) });
+                            }}
+                            className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
+                          />
+                          <span className="block w-full h-full" style={{ background: sw.hex }} />
+                        </label>
+
+                        {/* Swatch Name + Hex */}
+                        <div className="flex flex-col min-w-0 flex-1 leading-tight">
+                          <input
+                            type="text"
+                            value={sw.label}
+                            onChange={(e) => updateSwatch(sw.id, { label: e.target.value })}
+                            placeholder="Color name"
+                            className="w-full bg-transparent text-[11px] font-semibold outline-none truncate"
+                            style={{ color: 'var(--text-main)' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => copyHex(sw.hex)}
+                            className="font-mono text-[10px] flex items-center gap-1 hover:underline text-left w-fit"
+                            style={{ color: 'var(--text-muted)' }}
+                            title="Click to copy hex"
+                          >
+                            <span>{sw.hex}</span>
+                            <Copy size={9} className="opacity-0 group-hover:opacity-65 transition-opacity" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => removeSwatch(sw.id)}
+                        className="opacity-0 group-hover:opacity-60 hover:!opacity-100 p-0.5 shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                        title="Remove color"
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
             </div>
           </div>
         </div>
       </CanvasCard>
 
-      {/* Floating Pantone Ghost Preview while dragging out (portaled to body so canvas transform doesn't offset it) */}
-      {ghost?.active &&
+      {/* Floating Pantone Ghost Preview when dragged past the pop-out threshold */}
+      {dragUI?.poppedOut &&
         createPortal(
           <div
             className="fixed z-50 pointer-events-none w-24 h-32 rounded-2xl overflow-hidden shadow-2xl border flex flex-col"
             style={{
-              left: ghost.clientX - 48,
-              top: ghost.clientY - 64,
+              left: dragUI.clientX - 48,
+              top: dragUI.clientY - 64,
               background: 'var(--bg-surface)',
               borderColor: 'var(--accent)',
             }}
           >
-            <div className="flex-1 w-full" style={{ background: ghost.swatch.hex }} />
-            <div className="px-2 py-1.5 text-[10px] font-mono font-bold" style={{ color: 'var(--text-main)' }}>
-              {ghost.swatch.hex}
+            <div className="flex-1 w-full" style={{ background: dragUI.swatch.hex }} />
+            <div className="px-2 py-1.5 leading-tight">
+              <div className="text-[10px] font-mono font-bold" style={{ color: 'var(--text-main)' }}>
+                {dragUI.swatch.hex}
+              </div>
+              <div className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }}>
+                {dragUI.swatch.label}
+              </div>
             </div>
           </div>,
           document.body

@@ -4,7 +4,30 @@ export type BrushType = 'fountain' | 'highlighter' | 'dotted' | 'pencil' | 'soft
 
 export type EraserMode = 'precise' | 'stroke';
 
-export type ToolType = 'select' | 'hand' | 'note' | 'text' | 'palette' | BrushType | 'eraser';
+export type LassoMode = 'replace' | 'add' | 'subtract';
+
+export type ToolType = 'select' | 'hand' | 'lasso' | 'note' | 'text' | 'palette' | BrushType | 'eraser';
+
+export type WorkspaceTab = 'folders' | 'canvas' | 'browser';
+
+/** GeoJSON MultiPolygon in world coordinates: Array<Polygon>, Polygon = [outerRing, ...holeRings] */
+export type SelectionRegion = [number, number][][][];
+
+export interface PixelStampData {
+  dataUrl: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface Layer {
+  id: string;
+  name: string;
+  visible: boolean;
+  opacity: number;
+  zIndex: number;
+}
 
 export interface BaseCanvasItem {
   id: string;
@@ -13,6 +36,8 @@ export interface BaseCanvasItem {
   width: number;
   height: number;
   zIndex: number;
+  rotation?: number;
+  visible?: boolean;
 }
 
 export interface ImageItem extends BaseCanvasItem {
@@ -21,6 +46,7 @@ export interface ImageItem extends BaseCanvasItem {
   name: string;
   flippedX?: boolean;
   opacity?: number;
+  showDetails?: boolean;
 }
 
 export interface NoteItem extends BaseCanvasItem {
@@ -63,11 +89,19 @@ export type StrokePoint = [number, number, number];
 
 export interface StrokeItem {
   id: string;
-  brush: BrushType;
+  layerId?: string;
+  brush: BrushType | 'lassoFill' | 'pixelStamp';
   color: string;
   size: number;
   opacity?: number;
+  hardness?: number;
   points: StrokePoint[];
+  /** Used when brush === 'lassoFill' (Fill or Backspace Erase) */
+  region?: SelectionRegion;
+  /** Optional CSP clipping mask so drawing stays strictly inside active marching ants */
+  clipRegion?: SelectionRegion;
+  /** Used when brush === 'pixelStamp' (CSP Ctrl+Drag cut-and-move pixel cutout) */
+  stamp?: PixelStampData;
   /** True when drawn with a real pressure-sensitive stylus (XP-Pen / Windows Ink / Apple Pencil) */
   isPen?: boolean;
   /** True for Precise Eraser or CSP 'C' Transparent-Color Pen (erases via destination-out) */

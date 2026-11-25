@@ -1,20 +1,28 @@
 import { create } from 'zustand';
 import { loadBoard, saveBoard } from '../db/storage';
+import { combineSelection } from '../utils/selection';
 import type {
   CanvasItem,
   EraserMode,
   ImageItem,
+  LassoMode,
+  Layer,
   NoteItem,
   PaletteItem,
+  PixelStampData,
+  SelectionRegion,
   StrokeItem,
   SwatchItem,
   TextItem,
   ThemeName,
   ToolType,
   Viewport,
+  WorkspaceTab,
 } from '../types/canvas';
 
-export type EyedropperTarget = { type: 'palette'; itemId: string } | { type: 'brush' };
+export type EyedropperTarget =
+  | { type: 'palette'; itemId: string; triggeredByAlt?: boolean }
+  | { type: 'brush'; triggeredByAlt?: boolean };
 
 interface HistorySnapshot {
   items: CanvasItem[];
@@ -25,8 +33,12 @@ const MAX_HISTORY = 50;
 
 interface CanvasState {
   boardName: string;
+  activeTab: WorkspaceTab;
+  layersPanelOpen: boolean;
   items: CanvasItem[];
   strokes: StrokeItem[];
+  layers: Layer[];
+  activeLayerId: string;
   past: HistorySnapshot[];
   future: HistorySnapshot[];
   selectedIds: string[];
@@ -34,20 +46,25 @@ interface CanvasState {
   brushColor: string;
   brushSize: number;
   brushOpacity: number;
+  brushHardness: number;
   presetColors: string[];
   primaryColor: string;
   secondaryColor: string;
   activeColorSlot: 'primary' | 'secondary';
   isTransparentColor: boolean;
   eraserMode: EraserMode;
+  lassoMode: LassoMode;
+  selectionRegion: SelectionRegion;
   stabilization: number;
   showDotGrid: boolean;
   showBrushCursor: boolean;
   allowPenToType: boolean;
+  autoSaveMode: 'instant' | '30min';
   theme: ThemeName;
   viewport: Viewport;
   grayscaleMode: boolean;
   alwaysOnTop: boolean;
+  dockTargetPaletteId: string | null;
   eyedropperTarget: EyedropperTarget | null;
   eyedropperPreviewHex: string | null;
   isLoaded: boolean;
@@ -65,15 +82,29 @@ interface CanvasState {
   setBrushColor: (color: string) => void;
   setBrushSize: (size: number) => void;
   setBrushOpacity: (opacity: number) => void;
+  setBrushHardness: (hardness: number) => void;
   setPresetColor: (index: number, hex: string) => void;
   selectColorSlot: (slot: 'primary' | 'secondary') => void;
   swapColorSlots: () => void;
   toggleTransparentColor: () => void;
   setEraserMode: (mode: EraserMode) => void;
+  setLassoMode: (mode: LassoMode) => void;
+  applyLassoPolygon: (points: [number, number][], modeOverride?: LassoMode) => void;
+  setSelectionRegion: (region: SelectionRegion) => void;
+  commitSelectionPixelMove: (
+    cutRegion: SelectionRegion,
+    nextRegion: SelectionRegion,
+    stamp: PixelStampData
+  ) => void;
+  clearSelection: () => void;
+  fillSelection: () => void;
+  eraseSelection: () => void;
   setStabilization: (value: number) => void;
   toggleDotGrid: () => void;
   toggleBrushCursor: () => void;
   toggleAllowPenToType: () => void;
+  setAutoSaveMode: (mode: 'instant' | '30min') => void;
+  saveNow: (silent?: boolean) => Promise<void>;
   setTheme: (theme: ThemeName) => void;
   setViewport: (viewport: Viewport) => void;
   selectItem: (id: string | null) => void;
@@ -90,6 +121,8 @@ interface CanvasState {
   addText: (x: number, y: number) => void;
   addPalette: (x: number, y: number) => void;
   addSwatchCard: (hex: string, label: string, x: number, y: number) => void;
+  setDockTargetPaletteId: (id: string | null) => void;
+  dockSwatchIntoPalette: (swatchId: string, paletteId: string) => void;
   updateItem: (id: string, patch: Partial<CanvasItem>) => void;
   moveItems: (positions: Record<string, { x: number; y: number }>) => void;
   deleteItem: (id: string) => void;
@@ -97,9 +130,25 @@ interface CanvasState {
   bringToFront: (id: string) => void;
 
   // Strokes
+  setActiveTab: (tab: WorkspaceTab) => void;
+  toggleLayersPanel: () => void;
+  addLayer: () => void;
+  deleteLayer: (id: string) => void;
+  setActiveLayer: (id: string) => void;
+  toggleLayerVisibility: (id: string) => void;
+  setLayerOpacity: (id: string, opacity: number) => void;
+  renameLayer: (id: string, name: string) => void;
+  moveLayer: (id: string, dir: 'up' | 'down') => void;
+  reorderStackEntry: (
+    kind: 'layer' | 'item',
+    id: string,
+    action: 'up' | 'down' | 'top' | 'bottom'
+  ) => void;
+  toggleItemVisibility: (id: string) => void;
   addStroke: (stroke: StrokeItem) => void;
   deleteStroke: (id: string) => void;
   clearStrokes: () => void;
+  clearBoard: () => void;
   resetViewport: () => void;
 }
 
@@ -140,29 +189,44 @@ const STARTER_ITEMS: CanvasItem[] = [
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
+const DEFAULT_LAYERS: Layer[] = [
+  { id: 'layer-1', name: 'Sketch Layer 1', visible: true, opacity: 1, zIndex: 10 },
+];
+
+function persistNow(state: CanvasState): Promise<void> {
+  if (!state.isLoaded) return Promise.resolve();
+  return saveBoard({
+    name: state.boardName,
+    items: state.items,
+    strokes: state.strokes,
+    layers: state.layers,
+    viewport: state.viewport,
+    theme: state.theme,
+    stabilization: state.stabilization,
+    showDotGrid: state.showDotGrid,
+    showBrushCursor: state.showBrushCursor,
+    allowPenToType: state.allowPenToType,
+    autoSaveMode: state.autoSaveMode,
+  });
+}
+
 function scheduleSave(get: () => CanvasState) {
+  // When in 30-min Auto-Save mode, never block sketching with background saves!
+  if (get().autoSaveMode === '30min') return;
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    const state = get();
-    if (!state.isLoaded) return;
-    void saveBoard({
-      name: state.boardName,
-      items: state.items,
-      strokes: state.strokes,
-      viewport: state.viewport,
-      theme: state.theme,
-      stabilization: state.stabilization,
-      showDotGrid: state.showDotGrid,
-      showBrushCursor: state.showBrushCursor,
-      allowPenToType: state.allowPenToType,
-    });
-  }, 350);
+    void persistNow(get());
+  }, 1800);
 }
 
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   boardName: 'My Studio Board',
+  activeTab: 'canvas',
+  layersPanelOpen: false,
   items: STARTER_ITEMS,
   strokes: [],
+  layers: DEFAULT_LAYERS,
+  activeLayerId: 'layer-1',
   past: [],
   future: [],
   selectedIds: [],
@@ -170,20 +234,25 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   brushColor: '#3D2530',
   brushSize: 5,
   brushOpacity: 1,
+  brushHardness: 0.4,
   presetColors: ['#3D2530', '#E57399', '#2A9D8F', '#F4A261'],
   primaryColor: '#3D2530',
   secondaryColor: '#E57399',
   activeColorSlot: 'primary',
   isTransparentColor: false,
   eraserMode: 'precise',
+  lassoMode: 'replace',
+  selectionRegion: [],
   stabilization: 25,
   showDotGrid: true,
   showBrushCursor: true,
   allowPenToType: false,
+  autoSaveMode: '30min',
   theme: 'babypink',
   viewport: { x: 0, y: 0, zoom: 1 },
   grayscaleMode: false,
   alwaysOnTop: false,
+  dockTargetPaletteId: null,
   eyedropperTarget: null,
   eyedropperPreviewHex: null,
   isLoaded: false,
@@ -193,10 +262,19 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     try {
       const saved = await loadBoard();
       if (saved) {
+        const loadedLayers =
+          saved.layers && saved.layers.length > 0
+            ? saved.layers.map((l, idx) => ({
+                ...l,
+                zIndex: l.zIndex ?? 10 + idx,
+              }))
+            : DEFAULT_LAYERS;
         set({
           boardName: saved.name,
           items: saved.items,
           strokes: saved.strokes,
+          layers: loadedLayers,
+          activeLayerId: loadedLayers[loadedLayers.length - 1].id,
           past: [],
           future: [],
           viewport: saved.viewport,
@@ -205,6 +283,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           showDotGrid: saved.showDotGrid ?? true,
           showBrushCursor: saved.showBrushCursor ?? true,
           allowPenToType: saved.allowPenToType ?? false,
+          autoSaveMode: saved.autoSaveMode ?? '30min',
           isLoaded: true,
         });
       } else {
@@ -268,6 +347,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setBrushOpacity: (brushOpacity) =>
     set({ brushOpacity: Math.min(1, Math.max(0.1, brushOpacity)) }),
 
+  setBrushHardness: (brushHardness) =>
+    set({ brushHardness: Math.min(1, Math.max(0, brushHardness)) }),
+
   setPresetColor: (index, hex) =>
     set((s) => {
       const next = [...s.presetColors];
@@ -301,6 +383,91 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   setEraserMode: (eraserMode) => set({ eraserMode }),
 
+  setLassoMode: (lassoMode) => set({ lassoMode }),
+
+  applyLassoPolygon: (points, modeOverride) => {
+    if (points.length < 3) return;
+    const mode = modeOverride ?? get().lassoMode;
+    set((s) => ({
+      selectionRegion: combineSelection(s.selectionRegion, points, mode),
+    }));
+  },
+
+  clearSelection: () => set({ selectionRegion: [] }),
+
+  setSelectionRegion: (selectionRegion) => set({ selectionRegion }),
+
+  commitSelectionPixelMove: (cutRegion, nextRegion, stamp) => {
+    const s = get();
+    s.pushHistory();
+    const cutStroke: StrokeItem = {
+      id: `cut-${uid()}`,
+      layerId: s.activeLayerId,
+      brush: 'lassoFill',
+      color: '#000000',
+      size: 1,
+      opacity: 1,
+      points: [],
+      region: cutRegion,
+      isEraser: true,
+    };
+    const stampStroke: StrokeItem = {
+      id: `stamp-${uid()}`,
+      layerId: s.activeLayerId,
+      brush: 'pixelStamp',
+      color: '#000000',
+      size: 1,
+      opacity: 1,
+      points: [],
+      stamp,
+    };
+    set((curr) => ({
+      selectionRegion: nextRegion,
+      strokes: [...curr.strokes, cutStroke, stampStroke],
+    }));
+    scheduleSave(get);
+  },
+
+  fillSelection: () => {
+    const s = get();
+    if (s.selectionRegion.length === 0) return;
+    s.pushHistory();
+    const fillStroke: StrokeItem = {
+      id: `fill-${uid()}`,
+      layerId: s.activeLayerId,
+      brush: 'lassoFill',
+      color: s.brushColor,
+      size: 1,
+      opacity: s.brushOpacity,
+      points: [],
+      region: s.selectionRegion,
+      isEraser: false,
+    };
+    set((curr) => ({ strokes: [...curr.strokes, fillStroke] }));
+    scheduleSave(get);
+    s.showToast('Filled selection');
+  },
+
+  eraseSelection: () => {
+    const s = get();
+    if (s.selectionRegion.length === 0) return;
+    s.pushHistory();
+    const eraseStroke: StrokeItem = {
+      id: `erase-sel-${uid()}`,
+      layerId: s.activeLayerId,
+      brush: 'lassoFill',
+      color: '#000000',
+      size: 1,
+      opacity: 1,
+      points: [],
+      region: s.selectionRegion,
+      isEraser: true,
+    };
+    set((curr) => ({ strokes: [...curr.strokes, eraseStroke] }));
+    scheduleSave(get);
+    s.showToast('Cleared selection pixels');
+  },
+
   setStabilization: (stabilization) => {
     set({ stabilization: Math.min(100, Math.max(0, stabilization)) });
     scheduleSave(get);
@@ -318,7 +485,20 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   toggleAllowPenToType: () => {
     set((s) => ({ allowPenToType: !s.allowPenToType }));
-    scheduleSave(get);
+    void persistNow(get());
+  },
+
+  setAutoSaveMode: (autoSaveMode) => {
+    set({ autoSaveMode });
+    void persistNow(get());
+    get().showToast(
+      autoSaveMode === '30min' ? 'Auto-Save set to every 30 mins (Ctrl+S anytime)' : 'Auto-Save set to Instant'
+    );
+  },
+
+  saveNow: async (silent = false) => {
+    await persistNow(get());
+    if (!silent) get().showToast('Saved studio board ✦');
   },
 
   setTheme: (theme) => {
@@ -378,6 +558,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       zIndex: maxZ + 1,
       flippedX: false,
       opacity: 1,
+      showDetails: false,
     };
     set((s) => ({ items: [...s.items, newItem], selectedIds: [newItem.id], tool: 'select' }));
     scheduleSave(get);
@@ -464,6 +645,40 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     scheduleSave(get);
   },
 
+  setDockTargetPaletteId: (dockTargetPaletteId) => set({ dockTargetPaletteId }),
+
+  dockSwatchIntoPalette: (swatchId, paletteId) => {
+    const state = get();
+    const swatch = state.items.find(
+      (it): it is SwatchItem => it.id === swatchId && it.type === 'swatch'
+    );
+    const palette = state.items.find(
+      (it): it is PaletteItem => it.id === paletteId && it.type === 'palette'
+    );
+    if (!swatch || !palette) return;
+
+    state.pushHistory();
+    const nextSwatches = [
+      ...palette.swatches,
+      { id: uid(), hex: swatch.hex, label: swatch.label || 'Color' },
+    ];
+    const nextHeight = Math.max(palette.height, 114 + nextSwatches.length * 46);
+
+    set((s) => ({
+      items: s.items
+        .filter((it) => it.id !== swatchId)
+        .map((it) =>
+          it.id === paletteId
+            ? ({ ...it, swatches: nextSwatches, height: nextHeight } as PaletteItem)
+            : it
+        ),
+      selectedIds: [paletteId],
+      dockTargetPaletteId: null,
+    }));
+    scheduleSave(get);
+    get().showToast(`Docked ${swatch.label || swatch.hex} into ${palette.title}`);
+  },
+
   updateItem: (id, patch) => {
     set((s) => ({
       items: s.items.map((item) => (item.id === id ? ({ ...item, ...patch } as CanvasItem) : item)),
@@ -507,6 +722,113 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }));
   },
 
+  setActiveTab: (activeTab) => set({ activeTab }),
+  toggleLayersPanel: () => set((s) => ({ layersPanelOpen: !s.layersPanelOpen })),
+
+  addLayer: () => {
+    const state = get();
+    const maxZ = Math.max(
+      0,
+      ...state.items.map((i) => i.zIndex),
+      ...state.layers.map((l) => l.zIndex)
+    );
+    const count = state.layers.length + 1;
+    const newLayer: Layer = {
+      id: `layer-${uid()}`,
+      name: `Sketch Layer ${count}`,
+      visible: true,
+      opacity: 1,
+      zIndex: maxZ + 1,
+    };
+    set((s) => ({ layers: [...s.layers, newLayer], activeLayerId: newLayer.id }));
+    scheduleSave(get);
+  },
+
+  deleteLayer: (id) => {
+    const layers = get().layers;
+    if (layers.length <= 1) return;
+    get().pushHistory();
+    const nextLayers = layers.filter((l) => l.id !== id);
+    set((s) => ({
+      layers: nextLayers,
+      activeLayerId: s.activeLayerId === id ? nextLayers[nextLayers.length - 1].id : s.activeLayerId,
+      strokes: s.strokes.filter((st) => (st.layerId ?? 'layer-1') !== id),
+    }));
+    scheduleSave(get);
+  },
+
+  setActiveLayer: (activeLayerId) => set({ activeLayerId }),
+
+  toggleLayerVisibility: (id) => {
+    set((s) => ({
+      layers: s.layers.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l)),
+    }));
+    scheduleSave(get);
+  },
+
+  setLayerOpacity: (id, opacity) => {
+    set((s) => ({
+      layers: s.layers.map((l) =>
+        l.id === id ? { ...l, opacity: Math.min(1, Math.max(0, opacity)) } : l
+      ),
+    }));
+    scheduleSave(get);
+  },
+
+  renameLayer: (id, name) => {
+    set((s) => ({
+      layers: s.layers.map((l) => (l.id === id ? { ...l, name } : l)),
+    }));
+    scheduleSave(get);
+  },
+
+  moveLayer: (id, dir) => {
+    get().reorderStackEntry('layer', id, dir);
+  },
+
+  reorderStackEntry: (kind, id, action) => {
+    const state = get();
+    // Build unified stack sorted from bottom (lowest zIndex) to top (highest zIndex)
+    const entries: { kind: 'layer' | 'item'; id: string; z: number }[] = [
+      ...state.layers.map((l) => ({ kind: 'layer' as const, id: l.id, z: l.zIndex })),
+      ...state.items.map((i) => ({ kind: 'item' as const, id: i.id, z: i.zIndex })),
+    ].sort((a, b) => a.z - b.z);
+
+    const idx = entries.findIndex((e) => e.kind === kind && e.id === id);
+    if (idx === -1) return;
+
+    const [entry] = entries.splice(idx, 1);
+    if (action === 'top') {
+      entries.push(entry);
+    } else if (action === 'bottom') {
+      entries.unshift(entry);
+    } else if (action === 'up') {
+      const nextIdx = Math.min(entries.length, idx + 1);
+      entries.splice(nextIdx, 0, entry);
+    } else {
+      const nextIdx = Math.max(0, idx - 1);
+      entries.splice(nextIdx, 0, entry);
+    }
+
+    const zMap = new Map<string, number>();
+    entries.forEach((e, i) => zMap.set(`${e.kind}:${e.id}`, i + 1));
+
+    set((s) => ({
+      layers: s.layers.map((l) => ({ ...l, zIndex: zMap.get(`layer:${l.id}`) ?? l.zIndex })),
+      items: s.items.map((it) => ({ ...it, zIndex: zMap.get(`item:${it.id}`) ?? it.zIndex })),
+    }));
+    scheduleSave(get);
+  },
+
+  toggleItemVisibility: (id) => {
+    set((s) => ({
+      items: s.items.map((it) =>
+        it.id === id ? ({ ...it, visible: it.visible === false ? true : false } as CanvasItem) : it
+      ),
+    }));
+    scheduleSave(get);
+  },
+
   addStroke: (stroke) => {
     get().pushHistory();
     set((s) => ({ strokes: [...s.strokes, stroke] }));
@@ -524,5 +846,19 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().pushHistory();
     set({ strokes: [] });
     scheduleSave(get);
+  },
+
+  clearBoard: () => {
+    get().pushHistory();
+    set({
+      items: [],
+      strokes: [],
+      layers: DEFAULT_LAYERS,
+      activeLayerId: 'layer-1',
+      selectedIds: [],
+      viewport: { x: 0, y: 0, zoom: 1 },
+    });
+    scheduleSave(get);
+    get().showToast('Cleared board (Ctrl+Z to undo!)');
   },
 }));

@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { Trash2 } from 'lucide-react';
+import { RotateCw, Trash2 } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import type { CanvasItem } from '../types/canvas';
 
@@ -10,6 +10,8 @@ interface CanvasCardProps {
   minHeight?: number;
   keepAspect?: boolean;
   style?: React.CSSProperties;
+  onCardDragMove?: (x: number, y: number) => void;
+  onCardDragEnd?: (x: number, y: number) => void;
 }
 
 export const CanvasCard: React.FC<CanvasCardProps> = ({
@@ -19,7 +21,10 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
   minHeight = 110,
   keepAspect = false,
   style,
+  onCardDragMove,
+  onCardDragEnd,
 }) => {
+  const cardRef = useRef<HTMLDivElement>(null);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
   const tool = useCanvasStore((s) => s.tool);
   const zoom = useCanvasStore((s) => s.viewport.zoom);
@@ -50,16 +55,15 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
     saved: boolean;
   } | null>(null);
 
-  const handleDragStart = (e: React.PointerEvent) => {
-    if (tool !== 'select') return;
-    const target = e.target as HTMLElement;
-    if (target.closest('input, textarea, button, label, [data-no-drag="true"]')) {
-      e.stopPropagation();
-      if (!isSelected) selectItem(item.id);
-      bringToFront(item.id);
-      return;
-    }
+  const rotateRef = useRef<{
+    centerX: number;
+    centerY: number;
+    startAngle: number;
+    origRotation: number;
+    saved: boolean;
+  } | null>(null);
 
+  const beginDrag = (e: React.PointerEvent) => {
     e.stopPropagation();
 
     if (e.shiftKey) {
@@ -67,7 +71,6 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
       return;
     }
 
-    // If this card is already part of a multi-selection, keep the group selected so we can drag all of them together!
     const currentSelected = isSelected ? selectedIds : [item.id];
     if (!isSelected) {
       selectItem(item.id);
@@ -90,6 +93,23 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
 
+  const handleDragStart = (e: React.PointerEvent) => {
+    if (tool !== 'select' || e.altKey) return;
+    const target = e.target as HTMLElement;
+    if (target.closest('input, textarea, button, label, [data-no-drag="true"]')) {
+      e.stopPropagation();
+      if (!isSelected) selectItem(item.id);
+      bringToFront(item.id);
+      return;
+    }
+    beginDrag(e);
+  };
+
+  const handleEdgeDragStart = (e: React.PointerEvent) => {
+    if (tool !== 'select' || e.altKey) return;
+    beginDrag(e);
+  };
+
   const handleDragMove = (e: React.PointerEvent) => {
     if (!dragRef.current) return;
     e.stopPropagation();
@@ -104,9 +124,17 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
       nextPositions[id] = { x: orig.x + dx, y: orig.y + dy };
     }
     moveItems(nextPositions);
+    const selfNext = nextPositions[item.id];
+    if (selfNext && onCardDragMove) {
+      onCardDragMove(selfNext.x, selfNext.y);
+    }
   };
 
   const handleDragEnd = () => {
+    if (dragRef.current && onCardDragEnd) {
+      const latest = useCanvasStore.getState().items.find((it) => it.id === item.id);
+      if (latest) onCardDragEnd(latest.x, latest.y);
+    }
     dragRef.current = null;
   };
 
@@ -143,13 +171,55 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
     resizeRef.current = null;
   };
 
+  const handleRotateStart = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    selectItem(item.id);
+    const rect = cardRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const centerX = rect.left + rect.width / 2;
+    const centerY = rect.top + rect.height / 2;
+    const startAngle = Math.atan2(e.clientY - centerY, e.clientX - centerX);
+    rotateRef.current = {
+      centerX,
+      centerY,
+      startAngle,
+      origRotation: item.rotation ?? 0,
+      saved: false,
+    };
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const handleRotateMove = (e: React.PointerEvent) => {
+    if (!rotateRef.current) return;
+    e.stopPropagation();
+    const angle = Math.atan2(
+      e.clientY - rotateRef.current.centerY,
+      e.clientX - rotateRef.current.centerX
+    );
+    const deltaDeg = ((angle - rotateRef.current.startAngle) * 180) / Math.PI;
+    if (!rotateRef.current.saved && Math.abs(deltaDeg) > 1) {
+      pushHistory();
+      rotateRef.current.saved = true;
+    }
+    let nextRot = rotateRef.current.origRotation + deltaDeg;
+    if (e.shiftKey) {
+      nextRot = Math.round(nextRot / 15) * 15;
+    }
+    updateItem(item.id, { rotation: Math.round(nextRot) });
+  };
+
+  const handleRotateEnd = () => {
+    rotateRef.current = null;
+  };
+
   return (
     <div
+      ref={cardRef}
       onPointerDown={handleDragStart}
       onPointerMove={handleDragMove}
       onPointerUp={handleDragEnd}
       onPointerCancel={handleDragEnd}
-      className={`canvas-card absolute rounded-2xl select-none transition-shadow ${
+      className={`canvas-card absolute rounded-2xl select-none touch-none transition-shadow ${
         isDrawingTool ? 'pointer-events-none' : 'cursor-grab active:cursor-grabbing'
       }`}
       style={{
@@ -158,6 +228,7 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
         width: item.width,
         height: item.height,
         zIndex: item.zIndex,
+        transform: item.rotation ? `rotate(${item.rotation}deg)` : undefined,
         outline: isSelected ? '2px solid var(--accent)' : 'none',
         outlineOffset: '2px',
         ...style,
@@ -165,27 +236,80 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
     >
       {children}
 
+      {/* Invisible Edge-Drag Hit Strips around all 4 edges so every card is easily movable by its edge */}
+      {tool === 'select' && (
+        <>
+          <div
+            onPointerDown={handleEdgeDragStart}
+            onPointerMove={handleDragMove}
+            onPointerUp={handleDragEnd}
+            onPointerCancel={handleDragEnd}
+            className="absolute -top-1.5 left-3 right-3 h-3 cursor-grab active:cursor-grabbing z-20"
+          />
+          <div
+            onPointerDown={handleEdgeDragStart}
+            onPointerMove={handleDragMove}
+            onPointerUp={handleDragEnd}
+            onPointerCancel={handleDragEnd}
+            className="absolute -bottom-1.5 left-3 right-3 h-3 cursor-grab active:cursor-grabbing z-20"
+          />
+          <div
+            onPointerDown={handleEdgeDragStart}
+            onPointerMove={handleDragMove}
+            onPointerUp={handleDragEnd}
+            onPointerCancel={handleDragEnd}
+            className="absolute top-3 bottom-3 -left-1.5 w-3 cursor-grab active:cursor-grabbing z-20"
+          />
+          <div
+            onPointerDown={handleEdgeDragStart}
+            onPointerMove={handleDragMove}
+            onPointerUp={handleDragEnd}
+            onPointerCancel={handleDragEnd}
+            className="absolute top-3 bottom-3 -right-1.5 w-3 cursor-grab active:cursor-grabbing z-20"
+          />
+        </>
+      )}
+
       {isSingleSelected && tool === 'select' && (
         <>
+          {/* Corner Rotate Handle (Top-Left) */}
+          <div
+            onPointerDown={handleRotateStart}
+            onPointerMove={handleRotateMove}
+            onPointerUp={handleRotateEnd}
+            onPointerCancel={handleRotateEnd}
+            className="absolute -top-3 -left-3 w-7 h-7 rounded-full border-2 flex items-center justify-center shadow-md cursor-grab active:cursor-grabbing touch-none z-30 hover:scale-105 transition-transform"
+            style={{
+              background: 'var(--bg-surface)',
+              borderColor: 'var(--accent)',
+              color: 'var(--accent)',
+            }}
+            title="Drag to rotate (hold Shift to snap 15°)"
+          >
+            <RotateCw size={12} />
+          </div>
+
+          {/* Delete Button (Top-Right) */}
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               deleteItem(item.id);
             }}
-            className="absolute -top-3 -right-3 w-7 h-7 rounded-full flex items-center justify-center text-white shadow-md hover:scale-105 transition-transform"
+            className="absolute -top-3 -right-3 w-7 h-7 rounded-full flex items-center justify-center text-white shadow-md hover:scale-105 transition-transform z-30"
             style={{ background: 'var(--accent)' }}
             title="Delete item (Del)"
           >
             <Trash2 size={13} />
           </button>
 
+          {/* Corner Resize Handle (Bottom-Right) */}
           <div
             onPointerDown={handleResizeStart}
             onPointerMove={handleResizeMove}
             onPointerUp={handleResizeEnd}
             onPointerCancel={handleResizeEnd}
-            className="absolute -bottom-2 -right-2 w-4 h-4 rounded-full border-2 cursor-nwse-resize shadow"
+            className="absolute -bottom-2 -right-2 w-4 h-4 rounded-full border-2 cursor-nwse-resize touch-none shadow z-30"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--accent)' }}
             title="Drag to resize"
           />
