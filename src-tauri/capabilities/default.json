@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capabilities for Sparkie desktop window including Always-on-Top",
-  "windows": ["main"],
+  "windows": ["main", "sparkie-ref-browser"],
   "permissions": [
     "core:default",
     "core:window:allow-set-always-on-top",

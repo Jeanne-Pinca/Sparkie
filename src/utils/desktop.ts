@@ -41,6 +41,35 @@ export async function openInDefaultBrowser(url: string): Promise<void> {
 }
 
 /**
+ * Synchronizes the native in-app Chromium reference browser (Pinterest, YouTube, Google)
+ * directly over the split-screen pane of Sparkie's window with the Chrome desktop User-Agent.
+ */
+export async function syncInAppBrowser(
+  url: string | undefined,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  visible: boolean
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('sync_in_app_browser', { url, x, y, width, height, visible });
+}
+
+export async function navigateInAppBrowser(url: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('navigate_in_app_browser', { url });
+}
+
+export async function hideInAppBrowser(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('hide_in_app_browser');
+}
+
+/**
  * Picks a color from anywhere on screen using the browser EyeDropper API (Chrome/Edge fallback).
  */
 export async function pickBrowserScreenColor(): Promise<string | null> {
