@@ -197,12 +197,26 @@ export const InfiniteCanvas: React.FC = () => {
     height: number;
     carry: [number, number, number] | null;
   } | null>(null);
-  const canvasRectRef = useRef<{ left: number; top: number; width: number; height: number; dpr: number }>({
+  const canvasRectRef = useRef<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+    dpr: number;
+    offsetX: number;
+    offsetY: number;
+    overscanW: number;
+    overscanH: number;
+  }>({
     left: 0,
     top: 0,
     width: 1200,
     height: 800,
     dpr: window.devicePixelRatio || 1,
+    offsetX: 480,
+    offsetY: 320,
+    overscanW: 2160,
+    overscanH: 1440,
   });
 
   const showBrushCircle =
@@ -237,16 +251,33 @@ export const InfiniteCanvas: React.FC = () => {
     if (!canvas || !container) return null;
     const rect = container.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
-    canvasRectRef.current = { left: rect.left, top: rect.top, width: rect.width, height: rect.height, dpr };
-    const targetW = Math.round(rect.width * dpr);
-    const targetH = Math.round(rect.height * dpr);
+    // 1.8x Overscan buffer: pre-renders 40% margin on all sides so dragging never cuts off strokes!
+    const offsetX = Math.round(rect.width * 0.4);
+    const offsetY = Math.round(rect.height * 0.4);
+    const overscanW = Math.round(rect.width * 1.8);
+    const overscanH = Math.round(rect.height * 1.8);
+    canvasRectRef.current = {
+      left: rect.left,
+      top: rect.top,
+      width: rect.width,
+      height: rect.height,
+      dpr,
+      offsetX,
+      offsetY,
+      overscanW,
+      overscanH,
+    };
+    const targetW = Math.round(overscanW * dpr);
+    const targetH = Math.round(overscanH * dpr);
     if (canvas.width !== targetW || canvas.height !== targetH) {
       canvas.width = targetW;
       canvas.height = targetH;
-      canvas.style.width = `${rect.width}px`;
-      canvas.style.height = `${rect.height}px`;
+      canvas.style.width = `${overscanW}px`;
+      canvas.style.height = `${overscanH}px`;
+      canvas.style.left = `-${offsetX}px`;
+      canvas.style.top = `-${offsetY}px`;
     }
-    return { rect, dpr };
+    return { rect, dpr, offsetX, offsetY, overscanW, overscanH };
   }, []);
 
   // Flattened CSP tree sorted bottom-to-top for true arbitrary interleaving of sketch layers & board items!
@@ -315,6 +346,8 @@ export const InfiniteCanvas: React.FC = () => {
           domCanvas.height = front.height;
           domCanvas.style.width = front.style.width;
           domCanvas.style.height = front.style.height;
+          domCanvas.style.left = front.style.left;
+          domCanvas.style.top = front.style.top;
         }
         const dCtx = domCanvas.getContext('2d');
         if (dCtx) {
@@ -419,7 +452,7 @@ export const InfiniteCanvas: React.FC = () => {
       if (lCtx) {
         lCtx.save();
         lCtx.setTransform(sized.dpr, 0, 0, sized.dpr, 0, 0);
-        lCtx.translate(viewport.x, viewport.y);
+        lCtx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
         lCtx.scale(viewport.zoom, viewport.zoom);
         renderStroke(lCtx, newest, true);
         lCtx.restore();
@@ -458,11 +491,11 @@ export const InfiniteCanvas: React.FC = () => {
         }
 
         lCtx.setTransform(sized.dpr, 0, 0, sized.dpr, 0, 0);
-        lCtx.clearRect(0, 0, sized.rect.width, sized.rect.height);
+        lCtx.clearRect(0, 0, sized.overscanW, sized.overscanH);
 
         if (layerStrokes.length > 0) {
           lCtx.save();
-          lCtx.translate(viewport.x, viewport.y);
+          lCtx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
           lCtx.scale(viewport.zoom, viewport.zoom);
           for (const stroke of layerStrokes) {
             renderStroke(lCtx, stroke, true, () => {
@@ -539,7 +572,7 @@ export const InfiniteCanvas: React.FC = () => {
       const nextRegion = translateSelection(fl.origRegion, worldDx, worldDy);
 
       if (fl.hasPixels) {
-        const { dpr } = canvasRectRef.current;
+        const { dpr, offsetX, offsetY } = canvasRectRef.current;
         const layerCanvas = layerCacheRef.current.get(fl.layerId);
 
         if (!discardPixels) {
@@ -551,7 +584,7 @@ export const InfiniteCanvas: React.FC = () => {
             if (lCtx) {
               lCtx.save();
               lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-              lCtx.translate(viewport.x, viewport.y);
+              lCtx.translate(viewport.x + offsetX, viewport.y + offsetY);
               lCtx.scale(viewport.zoom, viewport.zoom);
               lCtx.drawImage(
                 fl.cutCanvas,
@@ -604,10 +637,10 @@ export const InfiniteCanvas: React.FC = () => {
     if (!ctx) return;
 
     ctx.setTransform(sized.dpr, 0, 0, sized.dpr, 0, 0);
-    ctx.clearRect(0, 0, sized.rect.width, sized.rect.height);
+    ctx.clearRect(0, 0, sized.overscanW, sized.overscanH);
 
     ctx.save();
-    ctx.translate(viewport.x, viewport.y);
+    ctx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
     ctx.scale(viewport.zoom, viewport.zoom);
     renderStroke(ctx, stroke, false);
     ctx.restore();
@@ -936,14 +969,15 @@ export const InfiniteCanvas: React.FC = () => {
       let hasPixels = false;
 
       if (cutCtx && layerCanvas) {
+        const { offsetX, offsetY } = canvasRectRef.current;
         cutCtx.save();
         cutCtx.scale(viewport.zoom * dpr, viewport.zoom * dpr);
         cutCtx.translate(-bounds.minX, -bounds.minY);
         traceSelectionPath(cutCtx, selectionRegion);
         cutCtx.clip('evenodd');
         cutCtx.setTransform(1, 0, 0, 1, 0, 0);
-        const sx = (bounds.minX * viewport.zoom + viewport.x) * dpr;
-        const sy = (bounds.minY * viewport.zoom + viewport.y) * dpr;
+        const sx = (bounds.minX * viewport.zoom + viewport.x + offsetX) * dpr;
+        const sy = (bounds.minY * viewport.zoom + viewport.y + offsetY) * dpr;
         cutCtx.drawImage(layerCanvas, sx, sy, cutW, cutH, 0, 0, cutW, cutH);
         cutCtx.restore();
 
@@ -960,7 +994,7 @@ export const InfiniteCanvas: React.FC = () => {
           if (lCtx) {
             lCtx.save();
             lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-            lCtx.translate(viewport.x, viewport.y);
+            lCtx.translate(viewport.x + offsetX, viewport.y + offsetY);
             lCtx.scale(viewport.zoom, viewport.zoom);
             lCtx.globalCompositeOperation = 'destination-out';
             lCtx.fillStyle = '#000000';
@@ -1105,9 +1139,9 @@ export const InfiniteCanvas: React.FC = () => {
       e.preventDefault();
       selectItem(null);
 
-      const { dpr } = canvasRectRef.current;
-      const px = (world.x * viewport.zoom + viewport.x) * dpr;
-      const py = (world.y * viewport.zoom + viewport.y) * dpr;
+      const { dpr, offsetX, offsetY } = canvasRectRef.current;
+      const px = (world.x * viewport.zoom + viewport.x + offsetX) * dpr;
+      const py = (world.y * viewport.zoom + viewport.y + offsetY) * dpr;
       const imgData = lCtx.getImageData(0, 0, lc.width, lc.height);
       const session = createLiquifySession(imgData);
 
@@ -1223,9 +1257,9 @@ export const InfiniteCanvas: React.FC = () => {
         const lCtx = lc?.getContext('2d', { willReadFrequently: true });
         if (lc && lCtx && lc.width > 0 && lc.height > 0) {
           const imgData = lCtx.getImageData(0, 0, lc.width, lc.height);
-          const { dpr } = canvasRectRef.current;
-          const sx = Math.round((world.x * viewport.zoom + viewport.x) * dpr);
-          const sy = Math.round((world.y * viewport.zoom + viewport.y) * dpr);
+          const { dpr, offsetX, offsetY } = canvasRectRef.current;
+          const sx = Math.round((world.x * viewport.zoom + viewport.x + offsetX) * dpr);
+          const sy = Math.round((world.y * viewport.zoom + viewport.y + offsetY) * dpr);
           let under: [number, number, number, number] | null = null;
           if (sx >= 0 && sx < lc.width && sy >= 0 && sy < lc.height) {
             const idx = (sy * lc.width + sx) * 4;
@@ -1365,9 +1399,9 @@ export const InfiniteCanvas: React.FC = () => {
       e.stopPropagation();
       const liq = liquifyRef.current;
       const world = screenToWorld(e.clientX, e.clientY);
-      const { dpr } = canvasRectRef.current;
-      liq.pendingPx = (world.x * viewport.zoom + viewport.x) * dpr;
-      liq.pendingPy = (world.y * viewport.zoom + viewport.y) * dpr;
+      const { dpr, offsetX, offsetY } = canvasRectRef.current;
+      liq.pendingPx = (world.x * viewport.zoom + viewport.x + offsetX) * dpr;
+      liq.pendingPy = (world.y * viewport.zoom + viewport.y + offsetY) * dpr;
 
       // Batch Liquify warps strictly to 1 per animation frame (eliminates 240Hz XP-Pen event backlog!)
       if (liq.rafId === null) {
@@ -1521,9 +1555,9 @@ export const InfiniteCanvas: React.FC = () => {
           const om = oilMixRef.current;
           let under: [number, number, number, number] | null = null;
           if (om) {
-            const { dpr } = canvasRectRef.current;
-            const sx = Math.round((wx * viewport.zoom + viewport.x) * dpr);
-            const sy = Math.round((wy * viewport.zoom + viewport.y) * dpr);
+            const { dpr, offsetX, offsetY } = canvasRectRef.current;
+            const sx = Math.round((wx * viewport.zoom + viewport.x + offsetX) * dpr);
+            const sy = Math.round((wy * viewport.zoom + viewport.y + offsetY) * dpr);
             if (sx >= 0 && sx < om.width && sy >= 0 && sy < om.height) {
               const idx = (sy * om.width + sx) * 4;
               under = [om.pixels[idx], om.pixels[idx + 1], om.pixels[idx + 2], om.pixels[idx + 3]];
@@ -1555,10 +1589,10 @@ export const InfiniteCanvas: React.FC = () => {
         const canvas = layerDomRefs.current.get(activeLayerId) ?? staticCanvasRef.current;
         const ctx = canvas?.getContext('2d');
         if (ctx) {
-          const { dpr } = canvasRectRef.current;
+          const { dpr, offsetX, offsetY } = canvasRectRef.current;
           ctx.save();
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.translate(viewport.x, viewport.y);
+          ctx.translate(viewport.x + offsetX, viewport.y + offsetY);
           ctx.scale(viewport.zoom, viewport.zoom);
           if (stroke.clipRegion && stroke.clipRegion.length > 0) {
             traceSelectionPath(ctx, stroke.clipRegion);
@@ -1635,10 +1669,10 @@ export const InfiniteCanvas: React.FC = () => {
         const canvas = liveCanvasRef.current;
         const ctx = canvas?.getContext('2d');
         if (ctx) {
-          const { dpr } = canvasRectRef.current;
+          const { dpr, offsetX, offsetY } = canvasRectRef.current;
           ctx.save();
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.translate(viewport.x, viewport.y);
+          ctx.translate(viewport.x + offsetX, viewport.y + offsetY);
           ctx.scale(viewport.zoom, viewport.zoom);
           if (stroke.clipRegion && stroke.clipRegion.length > 0) {
             traceSelectionPath(ctx, stroke.clipRegion);
@@ -1716,7 +1750,6 @@ export const InfiniteCanvas: React.FC = () => {
       if (liq.rafId !== null) cancelAnimationFrame(liq.rafId);
       liquifyRef.current = null;
       if (liq.moved && liq.dirtyMaxX >= liq.dirtyMinX && liq.dirtyMaxY >= liq.dirtyMinY) {
-        const { dpr } = canvasRectRef.current;
         const { width, height, outImgData } = liq.session;
         const pad = 4;
         const rx = Math.max(0, liq.dirtyMinX - pad);
@@ -1750,8 +1783,9 @@ export const InfiniteCanvas: React.FC = () => {
             crop.getContext('2d')?.drawImage(lc, rx, ry, rw, rh, 0, 0, rw, rh);
           }
 
-          const wx = (rx / dpr - viewport.x) / viewport.zoom;
-          const wy = (ry / dpr - viewport.y) / viewport.zoom;
+          const { dpr, offsetX, offsetY } = canvasRectRef.current;
+          const wx = ((rx - offsetX * dpr) / dpr - viewport.x) / viewport.zoom;
+          const wy = ((ry - offsetY * dpr) / dpr - viewport.y) / viewport.zoom;
           const ww = rw / dpr / viewport.zoom;
           const wh = rh / dpr / viewport.zoom;
 
@@ -1762,8 +1796,8 @@ export const InfiniteCanvas: React.FC = () => {
           const cy = Math.max(0, ry + inset);
           const cw = Math.max(1, rw - inset * 2);
           const ch = Math.max(1, rh - inset * 2);
-          const cwx = (cx / dpr - viewport.x) / viewport.zoom;
-          const cwy = (cy / dpr - viewport.y) / viewport.zoom;
+          const cwx = ((cx - offsetX * dpr) / dpr - viewport.x) / viewport.zoom;
+          const cwy = ((cy - offsetY * dpr) / dpr - viewport.y) / viewport.zoom;
           const cww = cw / dpr / viewport.zoom;
           const cwh = ch / dpr / viewport.zoom;
 
@@ -2013,7 +2047,7 @@ export const InfiniteCanvas: React.FC = () => {
       }}
     >
       {/* Hidden composite canvas used for fast Alt-eyedropper pixel sampling */}
-      <canvas ref={staticCanvasRef} className="absolute inset-0 pointer-events-none opacity-0" style={{ zIndex: 0 }} />
+      <canvas ref={staticCanvasRef} className="absolute pointer-events-none opacity-0" style={{ zIndex: 0 }} />
       <canvas ref={backStaticCanvasRef} className="hidden" />
 
       {/* Mirrorable Visual Stage (Press F to flip horizontally like CSP / Procreate!) */}
@@ -2031,7 +2065,7 @@ export const InfiniteCanvas: React.FC = () => {
                   if (el) layerDomRefs.current.set(group.layerId, el);
                   else layerDomRefs.current.delete(group.layerId);
                 }}
-                className="absolute inset-0 pointer-events-none"
+                className="absolute pointer-events-none"
                 style={{ zIndex: group.z }}
               />
             );
@@ -2082,7 +2116,7 @@ export const InfiniteCanvas: React.FC = () => {
         {/* Ultra-Low-Latency Live Active Stroke Canvas (sits right at the active sketch layer's z-index!) */}
         <canvas
           ref={liveCanvasRef}
-          className="absolute inset-0 pointer-events-none"
+          className="absolute pointer-events-none"
           style={{ zIndex: activeLayerRow ? activeLayerRow.effectiveZ : 500 }}
         />
 
