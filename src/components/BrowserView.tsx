@@ -24,6 +24,7 @@ const QUICK_DESTINATIONS = [
   { label: 'Pinterest', url: 'https://www.pinterest.com', icon: '📌', color: '#E60023' },
   { label: 'YouTube', url: 'https://www.youtube.com', icon: '🎬', color: '#FF0000' },
   { label: 'Google Images', url: 'https://images.google.com', icon: '🔍', color: '#4285F4' },
+  { label: 'Sign in Google', url: 'https://accounts.google.com', icon: '🔑', color: '#4285F4' },
   { label: 'ArtStation', url: 'https://www.artstation.com', icon: '🎨', color: '#13AFF0' },
   { label: 'PoseMyArt 3D', url: 'https://posemy.art', icon: '💃', color: '#E57399' },
 ];
@@ -53,7 +54,7 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
     return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
   };
 
-  // Calculates exact client coordinates using innerPosition to prevent canvas overlap
+  // Calculates exact client coordinates to anchor directly inside Sparkie's split pane
   const updateNativeBounds = useCallback(async (isInitialLaunch = false, targetUrl?: string) => {
     if (!inTauri) return;
     if (!containerRef.current || isBrowserHibernated) {
@@ -68,16 +69,11 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
     }
 
     try {
-      const { getCurrentWindow } = await import('@tauri-apps/api/window');
-      const win = getCurrentWindow();
-      const innerPos = await win.innerPosition();
-      const scale = await win.scaleFactor();
-
-      // Precision client-area coordinates (strictly within the right pane bounds)
-      const logicalX = innerPos.x / scale + rect.left;
-      const logicalY = innerPos.y / scale + rect.top;
-      const logicalWidth = rect.width;
-      const logicalHeight = rect.height;
+      // Direct client coordinates relative to Sparkie's main window
+      const logicalX = Math.round(rect.left);
+      const logicalY = Math.round(rect.top);
+      const logicalWidth = Math.round(rect.width);
+      const logicalHeight = Math.round(rect.height);
 
       if (isInitialLaunch || !isBrowserRunning) {
         await openInAppBrowser(

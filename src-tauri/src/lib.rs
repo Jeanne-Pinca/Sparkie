@@ -484,6 +484,52 @@ async fn pick_screen_color_native(release_alt_to_pick: bool) -> Result<Option<St
 const CHROME_DESKTOP_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+#[cfg(target_os = "windows")]
+mod win_embed {
+    const GWL_STYLE: i32 = -16;
+    const WS_POPUP: u32 = 0x8000_0000;
+    const WS_CHILD: u32 = 0x4000_0000;
+    const SWP_NOZORDER: u32 = 0x0004;
+    const SWP_SHOWWINDOW: u32 = 0x0040;
+    const SWP_FRAMECHANGED: u32 = 0x0020;
+
+    #[link(name = "user32")]
+    extern "system" {
+        fn SetParent(h_wnd_child: isize, h_wnd_new_parent: isize) -> isize;
+        fn GetWindowLongPtrW(hwnd: isize, n_index: i32) -> isize;
+        fn SetWindowLongPtrW(hwnd: isize, n_index: i32, new_long: isize) -> isize;
+        fn SetWindowPos(
+            hwnd: isize,
+            hwnd_insert_after: isize,
+            x: i32,
+            y: i32,
+            cx: i32,
+            cy: i32,
+            flags: u32,
+        ) -> i32;
+    }
+
+    pub fn embed_child(child: isize, parent: isize, x: i32, y: i32, w: i32, h: i32) {
+        unsafe {
+            SetParent(child, parent);
+            let style = GetWindowLongPtrW(child, GWL_STYLE);
+            SetWindowLongPtrW(child, GWL_STYLE, (style & !(WS_POPUP as isize)) | (WS_CHILD as isize));
+            SetWindowPos(child, 0, x, y, w, h, SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW);
+        }
+    }
+
+    pub fn resize_child(child: isize, x: i32, y: i32, w: i32, h: i32, visible: bool) {
+        unsafe {
+            let flags = if visible {
+                SWP_NOZORDER | SWP_FRAMECHANGED | SWP_SHOWWINDOW
+            } else {
+                SWP_NOZORDER | SWP_FRAMECHANGED | 0x0080 // SWP_HIDEWINDOW
+            };
+            SetWindowPos(child, 0, x, y, w, h, flags);
+        }
+    }
+}
+
 #[tauri::command]
 async fn open_in_app_browser(
     app: tauri::AppHandle,
@@ -493,13 +539,24 @@ async fn open_in_app_browser(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
+    use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
     let main_window = app.get_webview_window("main").ok_or("Main window not found")?;
 
     if let Some(browser_win) = app.get_webview_window("sparkie-ref-browser") {
-        let _ = browser_win.set_position(LogicalPosition::new(x, y));
-        let _ = browser_win.set_size(LogicalSize::new(width.max(100.0), height.max(100.0)));
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(browser_hwnd) = browser_win.hwnd() {
+                win_embed::resize_child(
+                    browser_hwnd.0 as isize,
+                    x as i32,
+                    y as i32,
+                    width as i32,
+                    height as i32,
+                    true,
+                );
+            }
+        }
         let _ = browser_win.show();
         if let Ok(parsed) = url.parse::<tauri::Url>() {
             let _ = browser_win.navigate(parsed);
@@ -518,10 +575,23 @@ async fn open_in_app_browser(
         .skip_taskbar(true)
         .parent(&main_window)
         .map_err(|e| e.to_string())?
-        .position(x, y)
         .inner_size(width.max(100.0), height.max(100.0))
         .build()
         .map_err(|e| e.to_string())?;
+
+        #[cfg(target_os = "windows")]
+        {
+            if let (Ok(main_hwnd), Ok(browser_hwnd)) = (main_window.hwnd(), win.hwnd()) {
+                win_embed::embed_child(
+                    browser_hwnd.0 as isize,
+                    main_hwnd.0 as isize,
+                    x as i32,
+                    y as i32,
+                    width as i32,
+                    height as i32,
+                );
+            }
+        }
 
         let _ = win.show();
     }
@@ -538,12 +608,23 @@ async fn set_in_app_browser_bounds(
     height: f64,
     visible: bool,
 ) -> Result<(), String> {
-    use tauri::{LogicalPosition, LogicalSize, Manager};
+    use tauri::Manager;
 
     if let Some(browser_win) = app.get_webview_window("sparkie-ref-browser") {
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(browser_hwnd) = browser_win.hwnd() {
+                win_embed::resize_child(
+                    browser_hwnd.0 as isize,
+                    x as i32,
+                    y as i32,
+                    width as i32,
+                    height as i32,
+                    visible,
+                );
+            }
+        }
         if visible {
-            let _ = browser_win.set_position(LogicalPosition::new(x, y));
-            let _ = browser_win.set_size(LogicalSize::new(width.max(100.0), height.max(100.0)));
             let _ = browser_win.show();
         } else {
             let _ = browser_win.hide();
