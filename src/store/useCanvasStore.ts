@@ -30,6 +30,7 @@ import type {
   ToolType,
   Viewport,
   WorkspaceTab,
+  BoardTab,
 } from '../types/canvas';
 
 export type EyedropperTarget =
@@ -48,6 +49,11 @@ const MAX_HISTORY = 50;
 interface CanvasState {
   boardName: string;
   activeTab: WorkspaceTab;
+  boardTabs: BoardTab[];
+  activeBoardTabId: string;
+  isBrowserSplit: boolean;
+  browserSplitRatio: number;
+  browserIsHibernated: boolean;
   layersPanelOpen: boolean;
   items: CanvasItem[];
   strokes: StrokeItem[];
@@ -177,6 +183,16 @@ interface CanvasState {
   deleteItem: (id: string) => void;
   deleteSelected: () => void;
   bringToFront: (id: string) => void;
+
+  // Browser Tab Strip & Split-Screen Actions
+  setBrowserSplit: (isSplit: boolean) => void;
+  toggleBrowserSplit: () => void;
+  setBrowserSplitRatio: (ratio: number) => void;
+  setBrowserIsHibernated: (hibernated: boolean) => void;
+  addBoardTab: (name?: string) => void;
+  closeBoardTab: (id: string) => void;
+  setActiveBoardTabId: (id: string) => void;
+  renameBoardTab: (id: string, name: string) => void;
 
   // Layers & Folders (CSP Hierarchy)
   setActiveTab: (tab: WorkspaceTab) => void;
@@ -346,6 +362,11 @@ function scheduleSave(get: () => CanvasState) {
 export const useCanvasStore = create<CanvasState>((set, get) => ({
   boardName: 'My Studio Board',
   activeTab: 'canvas',
+  boardTabs: [{ id: 'default', name: 'My Studio Board' }],
+  activeBoardTabId: 'default',
+  isBrowserSplit: false,
+  browserSplitRatio: 0.38,
+  browserIsHibernated: false,
   layersPanelOpen: false,
   items: STARTER_ITEMS,
   strokes: [],
@@ -1138,6 +1159,60 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const maxZ = get().items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     set((s) => ({
       items: s.items.map((item) => (item.id === id ? { ...item, zIndex: maxZ + 1 } : item)),
+    }));
+  },
+
+  setBrowserSplit: (isBrowserSplit) => set({ isBrowserSplit }),
+  toggleBrowserSplit: () =>
+    set((s) => ({
+      isBrowserSplit: !s.isBrowserSplit,
+      activeTab: 'canvas',
+      browserIsHibernated: false,
+    })),
+  setBrowserSplitRatio: (browserSplitRatio) =>
+    set({ browserSplitRatio: Math.max(0.18, Math.min(0.82, browserSplitRatio)) }),
+  setBrowserIsHibernated: (browserIsHibernated) => set({ browserIsHibernated }),
+  addBoardTab: (name) => {
+    const nextIndex = get().boardTabs.length + 1;
+    const newId = `board-${uid()}`;
+    const newTab: BoardTab = {
+      id: newId,
+      name: name?.trim() || `Studio Board ${nextIndex}`,
+    };
+    set((s) => ({
+      boardTabs: [...s.boardTabs, newTab],
+      activeBoardTabId: newId,
+      boardName: newTab.name,
+      activeTab: 'canvas',
+    }));
+  },
+  closeBoardTab: (id) => {
+    const tabs = get().boardTabs;
+    if (tabs.length <= 1) return;
+    const nextTabs = tabs.filter((t) => t.id !== id);
+    let nextActive = get().activeBoardTabId;
+    if (nextActive === id) {
+      nextActive = nextTabs[nextTabs.length - 1].id;
+    }
+    const activeTabObj = nextTabs.find((t) => t.id === nextActive);
+    set({
+      boardTabs: nextTabs,
+      activeBoardTabId: nextActive,
+      boardName: activeTabObj?.name || 'My Studio Board',
+    });
+  },
+  setActiveBoardTabId: (activeBoardTabId) => {
+    const tab = get().boardTabs.find((t) => t.id === activeBoardTabId);
+    set({
+      activeBoardTabId,
+      activeTab: 'canvas',
+      boardName: tab?.name ?? get().boardName,
+    });
+  },
+  renameBoardTab: (id, name) => {
+    set((s) => ({
+      boardTabs: s.boardTabs.map((t) => (t.id === id ? { ...t, name } : t)),
+      boardName: s.activeBoardTabId === id ? name : s.boardName,
     }));
   },
 

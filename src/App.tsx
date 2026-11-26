@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { TopBar } from './components/TopBar';
 import { InfiniteCanvas } from './components/InfiniteCanvas';
 import { WorkspaceShell } from './components/WorkspaceShell';
@@ -13,6 +13,9 @@ import type { PaletteItem } from './types/canvas';
 export const App: React.FC = () => {
   const theme = useCanvasStore((s) => s.theme);
   const activeTab = useCanvasStore((s) => s.activeTab);
+  const isBrowserSplit = useCanvasStore((s) => s.isBrowserSplit);
+  const browserSplitRatio = useCanvasStore((s) => s.browserSplitRatio);
+  const setBrowserSplitRatio = useCanvasStore((s) => s.setBrowserSplitRatio);
   const grayscaleMode = useCanvasStore((s) => s.grayscaleMode);
   const toast = useCanvasStore((s) => s.toast);
   const eyedropperTarget = useCanvasStore((s) => s.eyedropperTarget);
@@ -25,6 +28,8 @@ export const App: React.FC = () => {
   const hydrate = useCanvasStore((s) => s.hydrate);
 
   const [penActive, setPenActive] = useState(false);
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+  const splitContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setActivePressureConfig(pressureCurve, pressureAffectsSize, pressureAffectsOpacity);
@@ -164,24 +169,95 @@ export const App: React.FC = () => {
     };
   }, [eyedropperTarget, commitPickedColor]);
 
+  // Draggable Split-Screen Divider Handler
+  const handleSplitDividerPointerDown = (e: React.PointerEvent) => {
+    e.preventDefault();
+    setIsResizingSplit(true);
+
+    const onPointerMove = (ev: PointerEvent) => {
+      if (!splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      const relativeX = ev.clientX - rect.left;
+      const newRatio = 1 - relativeX / rect.width;
+      setBrowserSplitRatio(newRatio);
+    };
+
+    const onPointerUp = () => {
+      setIsResizingSplit(false);
+      window.removeEventListener('pointermove', onPointerMove);
+      window.removeEventListener('pointerup', onPointerUp);
+    };
+
+    window.addEventListener('pointermove', onPointerMove);
+    window.addEventListener('pointerup', onPointerUp);
+  };
+
   return (
     <div
       className={`h-screen w-screen flex flex-col overflow-hidden cursor-sparkie-select ${
         grayscaleMode ? 'grayscale-mode' : ''
-      } ${penActive && !allowPenToType ? 'pen-no-type' : ''}`}
+      } ${penActive && !allowPenToType ? 'pen-no-type' : ''} ${isResizingSplit ? 'select-none' : ''}`}
     >
       <TopBar />
+
       {activeTab === 'folders' && <FoldersView />}
       {activeTab === 'browser' && <BrowserView />}
-      <div className={activeTab === 'canvas' ? 'flex-1 flex relative overflow-hidden min-h-0' : 'hidden'}>
-        <WorkspaceShell>
-          <InfiniteCanvas />
-        </WorkspaceShell>
+
+      {/* Main Canvas View (supports 1-click Split-Screen with Reference Browser) */}
+      <div
+        ref={splitContainerRef}
+        className={
+          activeTab === 'canvas'
+            ? 'flex-1 flex relative overflow-hidden min-h-0 select-none'
+            : 'hidden'
+        }
+      >
+        {/* Left Side: Infinite Canvas + Workspace Docks */}
+        <div
+          className="relative h-full overflow-hidden flex min-w-[280px]"
+          style={{ flex: isBrowserSplit ? 1 - browserSplitRatio : 1 }}
+        >
+          <WorkspaceShell>
+            <InfiniteCanvas />
+          </WorkspaceShell>
+        </div>
+
+        {/* Draggable Divider between Canvas and Reference Browser */}
+        {isBrowserSplit && (
+          <div
+            onPointerDown={handleSplitDividerPointerDown}
+            onDoubleClick={() => setBrowserSplitRatio(0.38)}
+            className="w-2 relative group hover:w-2.5 transition-all cursor-col-resize shrink-0 z-30 flex items-center justify-center select-none"
+            style={{
+              background: 'var(--bg-sidebar)',
+              borderLeft: '1px solid var(--border-subtle)',
+              borderRight: '1px solid var(--border-subtle)',
+            }}
+            title="Drag to resize split screen (Double-click to reset)"
+          >
+            <div
+              className="w-1 h-8 rounded-full opacity-40 group-hover:opacity-100 transition-opacity"
+              style={{ background: 'var(--accent)' }}
+            />
+          </div>
+        )}
+
+        {/* Right Side: Split Reference Browser */}
+        {isBrowserSplit && (
+          <div
+            className="relative h-full overflow-hidden flex min-w-[280px]"
+            style={{ flex: browserSplitRatio }}
+          >
+            <BrowserView isSplitPane={true} />
+            {/* Transparent overlay during divider dragging so iframe doesn't swallow pointer events */}
+            {isResizingSplit && <div className="absolute inset-0 z-50 cursor-col-resize" />}
+          </div>
+        )}
       </div>
 
       {toast && (
         <div
-          className="fixed top-16 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full text-xs font-semibold text-white shadow-lg pointer-events-none"
+          className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full text-xs font-semibold text-white shadow-lg pointer-events-none"
           style={{ background: 'var(--accent)' }}
         >
           {toast}

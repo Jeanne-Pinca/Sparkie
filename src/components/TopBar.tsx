@@ -1,33 +1,34 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Columns2,
   Contrast,
   FolderHeart,
   Globe,
   Layers,
   LayoutGrid,
   Pin,
+  Plus,
   Redo2,
   RotateCcw,
   Settings,
   Sparkles,
   Undo2,
+  X,
 } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { useWorkspaceStore } from '../store/useWorkspaceStore';
 import { setWindowAlwaysOnTop } from '../utils/desktop';
 import { SettingsModal } from './SettingsModal';
-import type { WorkspaceTab } from '../types/canvas';
-
-const TABS: { id: WorkspaceTab; label: string; icon: React.ReactNode }[] = [
-  { id: 'folders', label: 'Folders', icon: <FolderHeart size={13} /> },
-  { id: 'canvas', label: 'Canvas', icon: <LayoutGrid size={13} /> },
-  { id: 'browser', label: 'Browser', icon: <Globe size={13} /> },
-];
 
 export const TopBar: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editingTabId, setEditingTabId] = useState<string | null>(null);
+  const [tempTabName, setTempTabName] = useState('');
 
   const activeTab = useCanvasStore((s) => s.activeTab);
+  const boardTabs = useCanvasStore((s) => s.boardTabs);
+  const activeBoardTabId = useCanvasStore((s) => s.activeBoardTabId);
+  const isBrowserSplit = useCanvasStore((s) => s.isBrowserSplit);
   const layersVisible = useWorkspaceStore((s) => s.panels.layers.visible && !s.zenMode);
   const grayscaleMode = useCanvasStore((s) => s.grayscaleMode);
   const alwaysOnTop = useCanvasStore((s) => s.alwaysOnTop);
@@ -36,6 +37,12 @@ export const TopBar: React.FC = () => {
   const canRedo = useCanvasStore((s) => s.future.length > 0);
 
   const setActiveTab = useCanvasStore((s) => s.setActiveTab);
+  const addBoardTab = useCanvasStore((s) => s.addBoardTab);
+  const closeBoardTab = useCanvasStore((s) => s.closeBoardTab);
+  const setActiveBoardTabId = useCanvasStore((s) => s.setActiveBoardTabId);
+  const renameBoardTab = useCanvasStore((s) => s.renameBoardTab);
+  const toggleBrowserSplit = useCanvasStore((s) => s.toggleBrowserSplit);
+
   const toggleLayersPanel = () => useWorkspaceStore.getState().togglePanelVisible('layers');
   const toggleGrayscale = useCanvasStore((s) => s.toggleGrayscale);
   const setAlwaysOnTop = useCanvasStore((s) => s.setAlwaysOnTop);
@@ -93,63 +100,216 @@ export const TopBar: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   });
 
+  const commitTabRename = (id: string) => {
+    if (tempTabName.trim()) {
+      renameBoardTab(id, tempTabName.trim());
+    }
+    setEditingTabId(null);
+  };
+
   return (
     <>
       <header
-        className="h-12 px-4 flex items-center justify-between border-b z-40 shrink-0"
-        style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-subtle)' }}
+        className="h-11 px-2.5 flex items-center justify-between border-b z-40 shrink-0 select-none"
+        style={{
+          background: 'var(--bg-sidebar)',
+          borderColor: 'var(--border-subtle)',
+        }}
       >
-        {/* Brand */}
-        <div className="flex items-center gap-2.5">
-          <div
-            className="w-7 h-7 rounded-xl flex items-center justify-center text-white shadow-sm"
-            style={{ background: 'var(--accent)' }}
+        {/* Left: Sparkie squircle logo + Browser-style Tab Strip */}
+        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden pr-2">
+          {/* Sparkie Brand Squircle (Matching user screenshot) */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('canvas')}
+            className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 transition-transform active:scale-95 group shadow-xs"
+            style={{
+              background: 'var(--accent)',
+              color: '#FFFFFF',
+            }}
+            title="Sparkie Studio — made by an artist; for artists"
           >
-            <Sparkles size={14} />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="font-bold tracking-tight text-sm">Sparkie</span>
-            <span
-              className="text-[11px] px-2 py-0.5 rounded-full hidden sm:inline-block font-medium"
-              style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+            <Sparkles size={14} className="group-hover:rotate-12 transition-transform" />
+          </button>
+
+          {/* Browser-style Tab Bar */}
+          <div className="flex items-center min-w-0 flex-1 overflow-x-auto no-scrollbar py-0.5">
+            {/* 1. Folders Tab */}
+            {(() => {
+              const active = activeTab === 'folders';
+              return (
+                <div className="flex items-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('folders')}
+                    className={`h-7 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all relative ${
+                      active ? 'shadow-xs font-semibold' : 'hover:opacity-85'
+                    }`}
+                    style={{
+                      background: active ? 'var(--bg-surface)' : 'transparent',
+                      color: active ? 'var(--text-main)' : 'var(--text-muted)',
+                      border: active ? '1px solid var(--border-subtle)' : '1px solid transparent',
+                    }}
+                    title="Folders & Projects Dashboard"
+                  >
+                    <FolderHeart size={13} style={{ color: active ? 'var(--accent)' : 'inherit' }} />
+                    <span className="truncate max-w-[110px]">Folders</span>
+                  </button>
+                  <div className="h-3 w-[1px] mx-1 opacity-25" style={{ background: 'var(--border-subtle)' }} />
+                </div>
+              );
+            })()}
+
+            {/* 2. Canvas Board Tabs */}
+            {boardTabs.map((tab) => {
+              const active = activeTab === 'canvas' && activeBoardTabId === tab.id;
+              const isEditing = editingTabId === tab.id;
+
+              return (
+                <div key={tab.id} className="flex items-center shrink-0">
+                  <div
+                    onClick={() => setActiveBoardTabId(tab.id)}
+                    onDoubleClick={() => {
+                      setEditingTabId(tab.id);
+                      setTempTabName(tab.name);
+                    }}
+                    className={`h-7 pl-2.5 pr-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all cursor-pointer group relative ${
+                      active ? 'shadow-xs font-semibold' : 'hover:opacity-85'
+                    }`}
+                    style={{
+                      background: active ? 'var(--bg-surface)' : 'transparent',
+                      color: active ? 'var(--text-main)' : 'var(--text-muted)',
+                      border: active ? '1px solid var(--border-subtle)' : '1px solid transparent',
+                    }}
+                    title={`${tab.name} (Double-click to rename)`}
+                  >
+                    <div
+                      className="w-4 h-4 rounded-full flex items-center justify-center shrink-0 text-[10px]"
+                      style={{
+                        background: active ? 'var(--accent-soft)' : 'var(--border-subtle)',
+                        color: active ? 'var(--accent)' : 'var(--text-muted)',
+                      }}
+                    >
+                      <LayoutGrid size={10} />
+                    </div>
+
+                    {isEditing ? (
+                      <input
+                        autoFocus
+                        type="text"
+                        value={tempTabName}
+                        onChange={(e) => setTempTabName(e.target.value)}
+                        onBlur={() => commitTabRename(tab.id)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') commitTabRename(tab.id);
+                          if (e.key === 'Escape') setEditingTabId(null);
+                        }}
+                        className="w-24 text-xs bg-transparent outline-none border-b font-medium"
+                        style={{
+                          color: 'var(--text-main)',
+                          borderColor: 'var(--accent)',
+                        }}
+                      />
+                    ) : (
+                      <span className="truncate max-w-[130px]">{tab.name}</span>
+                    )}
+
+                    {boardTabs.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          closeBoardTab(tab.id);
+                        }}
+                        className="w-4 h-4 rounded-md flex items-center justify-center opacity-0 group-hover:opacity-70 hover:opacity-100 hover:bg-black/5 transition-opacity"
+                        title="Close tab"
+                      >
+                        <X size={10} />
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="h-3 w-[1px] mx-1 opacity-25" style={{ background: 'var(--border-subtle)' }} />
+                </div>
+              );
+            })}
+
+            {/* 3. Reference Browser Tab */}
+            {(() => {
+              const active = activeTab === 'browser';
+              return (
+                <div className="flex items-center shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('browser')}
+                    className={`h-7 px-3 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all relative ${
+                      active ? 'shadow-xs font-semibold' : 'hover:opacity-85'
+                    }`}
+                    style={{
+                      background: active ? 'var(--bg-surface)' : 'transparent',
+                      color: active ? 'var(--text-main)' : 'var(--text-muted)',
+                      border: active ? '1px solid var(--border-subtle)' : '1px solid transparent',
+                    }}
+                    title="Artist Reference Browser"
+                  >
+                    <Globe size={13} style={{ color: active ? 'var(--accent)' : 'inherit' }} />
+                    <span className="truncate max-w-[120px]">Reference Browser</span>
+                    {isBrowserSplit && (
+                      <span
+                        className="text-[9px] px-1 rounded-sm uppercase tracking-wider font-bold"
+                        style={{ background: 'var(--accent)', color: '#FFFFFF' }}
+                      >
+                        Split
+                      </span>
+                    )}
+                  </button>
+                  <div className="h-3 w-[1px] mx-1 opacity-25" style={{ background: 'var(--border-subtle)' }} />
+                </div>
+              );
+            })()}
+
+            {/* Plus Button to Open New Board Tab */}
+            <button
+              type="button"
+              onClick={() => addBoardTab()}
+              className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-opacity hover:opacity-100 opacity-60 ml-0.5"
+              style={{ color: 'var(--text-muted)' }}
+              title="New Canvas Board Tab"
             >
-              made by an artist; for artists
-            </span>
+              <Plus size={13} />
+            </button>
           </div>
         </div>
 
-        {/* Center Workspace Tabs: Folders | Canvas | Browser */}
-        <div
-          className="flex items-center gap-1 p-1 rounded-xl border"
-          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-        >
-          {TABS.map((t) => {
-            const active = activeTab === t.id;
-            return (
-              <button
-                key={t.id}
-                type="button"
-                onClick={() => setActiveTab(t.id)}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium flex items-center gap-1.5 transition-all"
-                style={{
-                  background: active ? 'var(--accent)' : 'transparent',
-                  color: active ? '#FFFFFF' : 'var(--text-muted)',
-                }}
-              >
-                {t.icon}
-                <span>{t.label}</span>
-              </button>
-            );
-          })}
-        </div>
+        {/* Right Utilities Bar */}
+        <div className="flex items-center gap-1 shrink-0">
+          {/* Split Screen ◫ Toggle */}
+          <button
+            type="button"
+            onClick={toggleBrowserSplit}
+            className={`px-2 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-90 ${
+              isBrowserSplit ? 'shadow-xs font-semibold' : ''
+            }`}
+            style={{
+              background: isBrowserSplit ? 'var(--accent-soft)' : 'var(--bg-surface)',
+              borderColor: isBrowserSplit ? 'var(--accent)' : 'var(--border-subtle)',
+              color: isBrowserSplit ? 'var(--accent)' : 'var(--text-main)',
+            }}
+            title={
+              isBrowserSplit
+                ? 'Exit Split-Screen (Show Canvas full-width)'
+                : 'Split-Screen Reference Browser (Canvas + Browser side-by-side)'
+            }
+          >
+            <Columns2 size={13} />
+            <span className="hidden md:inline">Split Screen</span>
+          </button>
 
-        {/* Right Utilities */}
-        <div className="flex items-center gap-1.5">
           {activeTab === 'canvas' && (
             <button
               type="button"
               onClick={toggleLayersPanel}
-              className="px-2.5 py-1.5 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
+              className="px-2 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
               style={{
                 background: layersVisible ? 'var(--accent-soft)' : 'var(--bg-surface)',
                 borderColor: layersVisible ? 'var(--accent)' : 'var(--border-subtle)',
@@ -161,15 +321,16 @@ export const TopBar: React.FC = () => {
               <span className="hidden lg:inline">Layers</span>
             </button>
           )}
+
           <div
-            className="flex items-center rounded-xl border p-0.5"
+            className="flex items-center rounded-lg border p-0.5"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             <button
               type="button"
               onClick={undo}
               disabled={!canUndo}
-              className="p-1.5 rounded-lg transition-opacity disabled:opacity-30 hover:opacity-80"
+              className="p-1 rounded-md transition-opacity disabled:opacity-30 hover:opacity-80"
               style={{ color: 'var(--text-main)' }}
               title="Undo (Ctrl+Z)"
             >
@@ -179,7 +340,7 @@ export const TopBar: React.FC = () => {
               type="button"
               onClick={redo}
               disabled={!canRedo}
-              className="p-1.5 rounded-lg transition-opacity disabled:opacity-30 hover:opacity-80"
+              className="p-1 rounded-md transition-opacity disabled:opacity-30 hover:opacity-80"
               style={{ color: 'var(--text-main)' }}
               title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
             >
@@ -190,7 +351,7 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             onClick={handleTogglePin}
-            className="px-2.5 py-1.5 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
+            className="px-2 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
             style={{
               background: alwaysOnTop ? 'var(--accent-soft)' : 'var(--bg-surface)',
               borderColor: alwaysOnTop ? 'var(--accent)' : 'var(--border-subtle)',
@@ -199,13 +360,13 @@ export const TopBar: React.FC = () => {
             title="Always on Top (Ctrl+Shift+A)"
           >
             <Pin size={13} />
-            <span className="hidden md:inline">Pin On Top</span>
+            <span className="hidden md:inline">Pin</span>
           </button>
 
           <button
             type="button"
             onClick={toggleGrayscale}
-            className="px-2.5 py-1.5 rounded-xl text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
+            className="px-2 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
             style={{
               background: grayscaleMode ? 'var(--accent-soft)' : 'var(--bg-surface)',
               borderColor: grayscaleMode ? 'var(--accent)' : 'var(--border-subtle)',
@@ -220,7 +381,7 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             onClick={resetViewport}
-            className="px-2.5 py-1.5 rounded-xl text-xs font-mono border flex items-center gap-1 hover:opacity-85"
+            className="px-2 py-1.5 rounded-lg text-xs font-mono border flex items-center gap-1 hover:opacity-85"
             style={{
               background: 'var(--bg-surface)',
               borderColor: 'var(--border-subtle)',
@@ -235,7 +396,7 @@ export const TopBar: React.FC = () => {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            className="p-2 rounded-xl border flex items-center justify-center transition-all hover:opacity-85"
+            className="p-1.5 rounded-lg border flex items-center justify-center transition-all hover:opacity-85"
             style={{
               background: settingsOpen ? 'var(--accent-soft)' : 'var(--bg-surface)',
               borderColor: settingsOpen ? 'var(--accent)' : 'var(--border-subtle)',

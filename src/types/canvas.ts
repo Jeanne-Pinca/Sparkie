@@ -43,6 +43,11 @@ export type ToolType =
 
 export type WorkspaceTab = 'folders' | 'canvas' | 'browser';
 
+export interface BoardTab {
+  id: string;
+  name: string;
+}
+
 /** GeoJSON MultiPolygon in world coordinates: Array<Polygon>, Polygon = [outerRing, ...holeRings] */
 export type SelectionRegion = [number, number][][][];
 
