@@ -41,11 +41,22 @@ export async function openInDefaultBrowser(url: string): Promise<void> {
 }
 
 /**
- * Synchronizes the native in-app Chromium reference browser (Pinterest, YouTube, Google)
+ * Opens or focuses the native in-app Chromium reference browser (Pinterest, YouTube, Google)
  * directly over the split-screen pane of Sparkie's window with the Chrome desktop User-Agent.
  */
-export async function syncInAppBrowser(
-  url: string | undefined,
+export async function openInAppBrowser(
+  url: string,
+  x: number,
+  y: number,
+  width: number,
+  height: number
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('open_in_app_browser', { url, x, y, width, height });
+}
+
+export async function setInAppBrowserBounds(
   x: number,
   y: number,
   width: number,
@@ -54,7 +65,7 @@ export async function syncInAppBrowser(
 ): Promise<void> {
   if (!isTauriRuntime()) return;
   const { invoke } = await import('@tauri-apps/api/core');
-  await invoke('sync_in_app_browser', { url, x, y, width, height, visible });
+  await invoke('set_in_app_browser_bounds', { x, y, width, height, visible });
 }
 
 export async function navigateInAppBrowser(url: string): Promise<void> {

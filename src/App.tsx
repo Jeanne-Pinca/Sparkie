@@ -6,7 +6,7 @@ import { FoldersView } from './components/FoldersView';
 import { BrowserView } from './components/BrowserView';
 import { useCanvasStore } from './store/useCanvasStore';
 import { setActivePressureConfig } from './utils/strokes';
-import { isTauriRuntime, pickBrowserScreenColor, pickScreenColorNative } from './utils/desktop';
+import { isTauriRuntime, pickBrowserScreenColor, pickScreenColorNative, hideInAppBrowser } from './utils/desktop';
 import { getColorName } from './utils/colorNames';
 import type { PaletteItem } from './types/canvas';
 
@@ -168,6 +168,13 @@ export const App: React.FC = () => {
       cancelled = true;
     };
   }, [eyedropperTarget, commitPickedColor]);
+
+  // Hide native webview whenever user switches to Folders or turns off Split Screen
+  useEffect(() => {
+    if (activeTab === 'folders' || (!isBrowserSplit && activeTab === 'canvas')) {
+      void hideInAppBrowser();
+    }
+  }, [activeTab, isBrowserSplit]);
 
   // Draggable Split-Screen Divider Handler
   const handleSplitDividerPointerDown = (e: React.PointerEvent) => {

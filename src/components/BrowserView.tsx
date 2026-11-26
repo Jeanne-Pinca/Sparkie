@@ -1,10 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ExternalLink,
   Globe,
   Moon,
   PanelRightClose,
-  Pin,
   RotateCw,
   Search,
   Sparkles,
@@ -14,15 +13,19 @@ import {
 import {
   hideInAppBrowser,
   isTauriRuntime,
+  navigateInAppBrowser,
+  openInAppBrowser,
   openInDefaultBrowser,
+  setInAppBrowserBounds,
 } from '../utils/desktop';
 import { useCanvasStore } from '../store/useCanvasStore';
 
 const QUICK_DESTINATIONS = [
-  { label: 'Pinterest', url: 'https://www.pinterest.com', color: '#E60023', icon: '📌', desc: 'Your saved pins & boards' },
-  { label: 'YouTube', url: 'https://www.youtube.com', color: '#FF0000', icon: '🎬', desc: 'Music & tutorials (AdBlock & account)' },
-  { label: 'Google Images', url: 'https://images.google.com', color: '#4285F4', icon: '🔍', desc: 'Visual references' },
-  { label: 'ArtStation', url: 'https://www.artstation.com', color: '#13AFF0', icon: '🎨', desc: 'Concept art studies' },
+  { label: 'Pinterest', url: 'https://www.pinterest.com', icon: '📌', color: '#E60023' },
+  { label: 'YouTube', url: 'https://www.youtube.com', icon: '🎬', color: '#FF0000' },
+  { label: 'Google Images', url: 'https://images.google.com', icon: '🔍', color: '#4285F4' },
+  { label: 'ArtStation', url: 'https://www.artstation.com', icon: '🎨', color: '#13AFF0' },
+  { label: 'PoseMyArt 3D', url: 'https://posemy.art', icon: '💃', color: '#E57399' },
 ];
 
 interface BrowserViewProps {
@@ -35,42 +38,115 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
   const setBrowserIsHibernated = useCanvasStore((s) => s.setBrowserIsHibernated);
   const toggleBrowserSplit = useCanvasStore((s) => s.toggleBrowserSplit);
 
-  const [inputUrl, setInputUrl] = useState('https://posemy.art');
-  const [embedUrl, setEmbedUrl] = useState('https://posemy.art');
-  const [activeTool, setActiveTool] = useState<'hub' | 'poser'>('hub');
-  const [reloadKey, setReloadKey] = useState(0);
+  const [inputUrl, setInputUrl] = useState('https://www.pinterest.com');
+  const [currentUrl, setCurrentUrl] = useState('https://www.pinterest.com');
+  const [isBrowserRunning, setIsBrowserRunning] = useState(false);
 
-  // Immediately close any lingering native overlay window so canvas is 100% responsive
-  useEffect(() => {
-    if (isTauriRuntime()) {
-      void hideInAppBrowser();
+  const containerRef = useRef<HTMLDivElement>(null);
+  const inTauri = isTauriRuntime();
+
+  const normalizeUrl = (raw: string) => {
+    const trimmed = raw.trim();
+    if (!trimmed) return 'https://www.pinterest.com';
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (trimmed.includes('.') && !trimmed.includes(' ')) return `https://${trimmed}`;
+    return `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
+  };
+
+  // Calculates exact client coordinates using innerPosition to prevent canvas overlap
+  const updateNativeBounds = useCallback(async (isInitialLaunch = false, targetUrl?: string) => {
+    if (!inTauri) return;
+    if (!containerRef.current || isBrowserHibernated) {
+      await hideInAppBrowser();
+      return;
     }
-  }, []);
 
-  const handleOpenExternal = async (url: string) => {
+    const rect = containerRef.current.getBoundingClientRect();
+    if (rect.width <= 30 || rect.height <= 30) {
+      await hideInAppBrowser();
+      return;
+    }
+
     try {
-      await openInDefaultBrowser(url);
-      showToast('Opened in your default browser (Brave / Chrome)!');
+      const { getCurrentWindow } = await import('@tauri-apps/api/window');
+      const win = getCurrentWindow();
+      const innerPos = await win.innerPosition();
+      const scale = await win.scaleFactor();
+
+      // Precision client-area coordinates (strictly within the right pane bounds)
+      const logicalX = innerPos.x / scale + rect.left;
+      const logicalY = innerPos.y / scale + rect.top;
+      const logicalWidth = rect.width;
+      const logicalHeight = rect.height;
+
+      if (isInitialLaunch || !isBrowserRunning) {
+        await openInAppBrowser(
+          targetUrl ?? currentUrl,
+          logicalX,
+          logicalY,
+          logicalWidth,
+          logicalHeight
+        );
+        setIsBrowserRunning(true);
+      } else {
+        await setInAppBrowserBounds(logicalX, logicalY, logicalWidth, logicalHeight, true);
+      }
     } catch {
-      showToast('Could not launch browser');
+      // Ignored if window is destroyed or resizing mid-frame
+    }
+  }, [currentUrl, inTauri, isBrowserHibernated, isBrowserRunning]);
+
+  // Initial mount: launch native in-app browser once
+  useEffect(() => {
+    if (inTauri && !isBrowserHibernated) {
+      const timer = setTimeout(() => {
+        void updateNativeBounds(true);
+      }, 250);
+      return () => clearTimeout(timer);
+    }
+  }, [inTauri, isBrowserHibernated, updateNativeBounds]);
+
+  // Synchronize on window resize or split drag (NO polling, NO setInterval)
+  useEffect(() => {
+    const onResize = () => {
+      void updateNativeBounds(false);
+    };
+
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+      if (inTauri) {
+        void hideInAppBrowser();
+      }
+    };
+  }, [updateNativeBounds, inTauri]);
+
+  const handleNavigate = async (raw: string) => {
+    const next = normalizeUrl(raw);
+    setInputUrl(next);
+    setCurrentUrl(next);
+
+    if (isBrowserHibernated) {
+      setBrowserIsHibernated(false);
+    }
+
+    if (inTauri) {
+      if (!isBrowserRunning) {
+        await updateNativeBounds(true, next);
+      } else {
+        await navigateInAppBrowser(next);
+      }
     }
   };
 
-  const handleSearchOrNavigate = (raw: string) => {
-    const trimmed = raw.trim();
-    if (!trimmed) return;
-    if (trimmed.includes('posemy.art')) {
-      setEmbedUrl('https://posemy.art');
-      setActiveTool('poser');
-      return;
+  const handleOpenExternal = async (url?: string) => {
+    const target = normalizeUrl(url ?? inputUrl);
+    try {
+      await openInDefaultBrowser(target);
+      showToast('Opened in your default browser (Brave / Chrome)!');
+    } catch {
+      showToast('Could not launch external browser');
     }
-    const target = /^https?:\/\//i.test(trimmed)
-      ? trimmed
-      : trimmed.includes('.')
-      ? `https://${trimmed}`
-      : `https://www.google.com/search?q=${encodeURIComponent(trimmed)}`;
-
-    void handleOpenExternal(target);
   };
 
   return (
@@ -78,15 +154,15 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
       className="flex-1 w-full h-full flex flex-col overflow-hidden select-none"
       style={{ background: 'var(--bg-canvas)' }}
     >
-      {/* Top Navigation Bar */}
+      {/* Top Address & Navigation Bar */}
       <div
-        className="px-3 py-2 border-b flex flex-wrap items-center gap-1.5 shrink-0"
+        className="px-3 py-2 border-b flex flex-wrap items-center gap-1.5 shrink-0 z-30"
         style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-subtle)' }}
       >
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            handleSearchOrNavigate(inputUrl);
+            void handleNavigate(inputUrl);
           }}
           className="flex-1 min-w-[200px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border shadow-2xs"
           style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
@@ -96,7 +172,7 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
             type="text"
             value={inputUrl}
             onChange={(e) => setInputUrl(e.target.value)}
-            placeholder="Search Pinterest, YouTube, Google Images..."
+            placeholder="Search YouTube, Pinterest, Google..."
             className="flex-1 bg-transparent text-xs outline-none font-medium"
             style={{ color: 'var(--text-main)' }}
           />
@@ -104,19 +180,27 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
             type="submit"
             className="px-2 py-0.5 rounded text-[11px] font-bold text-white transition-opacity hover:opacity-90"
             style={{ background: 'var(--accent)' }}
-            title="Search with your browser session"
           >
-            Search
+            Go
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleNavigate(inputUrl)}
+            className="p-1 rounded-md hover:opacity-75 transition-opacity"
+            style={{ color: 'var(--text-muted)' }}
+            title="Reload"
+          >
+            <RotateCw size={11} />
           </button>
         </form>
 
-        {/* 1-Click Launchers using User's Real Browser Login Session */}
+        {/* 1-Click YouTube and Pinterest Quick Buttons */}
         <button
           type="button"
-          onClick={() => void handleOpenExternal('https://www.youtube.com')}
+          onClick={() => void handleNavigate('https://www.youtube.com')}
           className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shadow-2xs hover:opacity-90 transition-all shrink-0 active:scale-95"
           style={{ background: '#FF0000' }}
-          title="Open YouTube in your browser (Already logged in with AdBlock)"
+          title="Watch YouTube videos or music while drawing"
         >
           <Tv size={12} />
           <span>YouTube</span>
@@ -124,35 +208,60 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
 
         <button
           type="button"
-          onClick={() => void handleOpenExternal('https://www.pinterest.com')}
+          onClick={() => void handleNavigate('https://www.pinterest.com')}
           className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shadow-2xs hover:opacity-90 transition-all shrink-0 active:scale-95"
           style={{ background: '#E60023' }}
-          title="Open Pinterest in your browser (Already logged in with your boards)"
+          title="Browse Pinterest boards and pins"
         >
           <span>📌 Pinterest</span>
         </button>
 
-        {/* 3D Poser Toggle */}
+        {/* Sleep Tab RAM Saver Toggle */}
         <button
           type="button"
           onClick={() => {
-            setActiveTool(activeTool === 'poser' ? 'hub' : 'poser');
-            setEmbedUrl('https://posemy.art');
+            const next = !isBrowserHibernated;
+            setBrowserIsHibernated(next);
+            if (next && inTauri) {
+              void hideInAppBrowser();
+              setIsBrowserRunning(false);
+            } else {
+              void updateNativeBounds(true);
+            }
+            showToast(next ? 'Browser put to sleep (0 MB RAM)' : 'Browser woken up!');
           }}
-          className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold border flex items-center gap-1 shadow-2xs hover:opacity-90 transition-all shrink-0 active:scale-95 ${
-            activeTool === 'poser' ? 'shadow-xs' : ''
+          className={`px-2 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1 transition-all hover:opacity-90 shrink-0 ${
+            isBrowserHibernated ? 'shadow-2xs font-semibold' : ''
           }`}
           style={{
-            background: activeTool === 'poser' ? 'var(--accent-soft)' : 'var(--bg-surface)',
-            borderColor: activeTool === 'poser' ? 'var(--accent)' : 'var(--border-subtle)',
-            color: activeTool === 'poser' ? 'var(--accent)' : 'var(--text-main)',
+            background: isBrowserHibernated ? 'var(--accent-soft)' : 'var(--bg-surface)',
+            borderColor: isBrowserHibernated ? 'var(--accent)' : 'var(--border-subtle)',
+            color: isBrowserHibernated ? 'var(--accent)' : 'var(--text-main)',
           }}
-          title="Toggle In-App 3D Mannequin Poser"
+          title={
+            isBrowserHibernated
+              ? 'Browser is Sleeping (0 MB RAM). Click to wake up!'
+              : 'Sleep browser to release RAM & GPU'
+          }
         >
-          <span>💃 3D Poser</span>
+          {isBrowserHibernated ? <Zap size={12} /> : <Moon size={12} />}
+          <span className="hidden sm:inline">{isBrowserHibernated ? 'Wake' : 'Sleep'}</span>
         </button>
 
-        {/* Close Split Screen */}
+        <button
+          type="button"
+          onClick={() => void handleOpenExternal()}
+          className="p-1.5 rounded-lg border flex items-center justify-center hover:opacity-85 shrink-0"
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-muted)',
+          }}
+          title="Open in your default external browser"
+        >
+          <ExternalLink size={13} />
+        </button>
+
         {isSplitPane && (
           <button
             type="button"
@@ -170,7 +279,40 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
         )}
       </div>
 
-      {/* Main View Area */}
+      {/* Quick Destination Strip */}
+      <div
+        className="px-3 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 text-xs"
+        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+      >
+        <span className="text-[11px] font-semibold text-muted shrink-0 flex items-center gap-1 mr-1">
+          <Globe size={11} style={{ color: 'var(--accent)' }} />
+          <span>Quick:</span>
+        </span>
+
+        {QUICK_DESTINATIONS.map((dest) => (
+          <button
+            key={dest.label}
+            type="button"
+            onClick={() => void handleNavigate(dest.url)}
+            className="px-2 py-0.5 rounded text-[11px] font-medium border hover:opacity-85 shrink-0 flex items-center gap-1 transition-all"
+            style={{
+              background: currentUrl === dest.url ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+              borderColor: currentUrl === dest.url ? 'var(--accent)' : 'var(--border-subtle)',
+              color: currentUrl === dest.url ? 'var(--accent)' : 'var(--text-main)',
+            }}
+          >
+            <span>{dest.icon}</span>
+            <span>{dest.label}</span>
+          </button>
+        ))}
+
+        <div className="ml-auto text-[10px] text-muted shrink-0 flex items-center gap-1 font-medium hidden md:flex">
+          <Sparkles size={11} style={{ color: 'var(--accent)' }} />
+          <span>Native In-App Chromium</span>
+        </div>
+      </div>
+
+      {/* Main Content Area Container: The native WebView renders exactly on top of this container */}
       {isBrowserHibernated ? (
         <div className="flex-1 flex flex-col items-center justify-center p-6 text-center select-none">
           <div
@@ -180,122 +322,34 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
             <Moon size={24} />
           </div>
           <h3 className="text-sm font-bold tracking-tight mb-1" style={{ color: 'var(--text-main)' }}>
-            Reference Panel is Sleeping
+            Browser is Sleeping
           </h3>
           <p className="text-xs max-w-xs mb-4 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-            0 MB RAM used. Click Wake to resume.
+            Video playback and web memory have been paused (0 MB RAM). 100% of your system is dedicated to sketching.
           </p>
           <button
             type="button"
-            onClick={() => setBrowserIsHibernated(false)}
+            onClick={() => {
+              setBrowserIsHibernated(false);
+              void updateNativeBounds(true);
+            }}
             className="px-3.5 py-1.5 rounded-xl text-xs font-semibold text-white flex items-center gap-1.5 shadow-xs hover:opacity-90 active:scale-95"
             style={{ background: 'var(--accent)' }}
           >
             <Zap size={13} />
-            <span>Wake Up</span>
+            <span>Wake Up & Resume</span>
           </button>
         </div>
-      ) : activeTool === 'poser' ? (
-        /* In-App 3D Mannequin Poser (Runs cleanly inside the split pane) */
-        <div className="flex-1 flex flex-col bg-white overflow-hidden relative">
-          <div
-            className="px-3 py-1 border-b flex items-center justify-between text-xs shrink-0"
-            style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-subtle)' }}
-          >
-            <span className="font-semibold text-muted text-[11px] flex items-center gap-1">
-              <Globe size={11} style={{ color: 'var(--accent)' }} />
-              <span>PoseMyArt 3D Poser (Drag model to pose, screenshot to canvas)</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setReloadKey((k) => k + 1)}
-              className="p-1 rounded hover:opacity-75"
-              style={{ color: 'var(--text-muted)' }}
-              title="Reload Poser"
-            >
-              <RotateCw size={11} />
-            </button>
-          </div>
-          <iframe
-            key={reloadKey}
-            src={embedUrl}
-            title="3D Poser"
-            className="w-full flex-1 border-0"
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-          />
-        </div>
       ) : (
-        /* Reference & Media Hub */
-        <div className="flex-1 overflow-y-auto p-4 flex flex-col gap-3 select-none">
-          {/* Quick Launch Cards */}
-          <div className="grid grid-cols-2 gap-2">
-            {QUICK_DESTINATIONS.map((dest) => (
-              <button
-                key={dest.label}
-                type="button"
-                onClick={() => void handleOpenExternal(dest.url)}
-                className="p-3 rounded-xl border flex flex-col items-start gap-1 text-left transition-all hover:-translate-y-0.5 hover:shadow-sm active:scale-98 group"
-                style={{
-                  background: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                <div className="flex items-center justify-between w-full">
-                  <span className="text-base">{dest.icon}</span>
-                  <ExternalLink size={11} className="opacity-40 group-hover:opacity-100 transition-opacity" />
-                </div>
-                <span className="text-xs font-bold" style={{ color: 'var(--text-main)' }}>
-                  {dest.label}
-                </span>
-                <span className="text-[10px] leading-tight" style={{ color: 'var(--text-muted)' }}>
-                  {dest.desc}
-                </span>
-              </button>
-            ))}
-          </div>
-
-          {/* PureRef-Style Split Workflow Card */}
-          <div
-            className="p-3.5 rounded-2xl border flex flex-col gap-2"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <div className="flex items-center gap-1.5 font-bold text-xs" style={{ color: 'var(--accent)' }}>
-              <Pin size={13} />
-              <span>PureRef-Style Workflow (Best for Artists)</span>
-            </div>
-            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-main)' }}>
-              Because Chrome and Brave encrypt your cookies for security, third-party apps cannot copy your passwords or logins.
-            </p>
-            <div
-              className="p-2.5 rounded-xl border text-[11px] leading-relaxed flex flex-col gap-1.5"
-              style={{
-                background: 'var(--bg-canvas)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <div className="flex items-center gap-1.5 font-semibold text-accent">
-                <Sparkles size={12} />
-                <span>How to use your real logged-in sessions:</span>
-              </div>
-              <ol className="list-decimal list-inside space-y-1 text-muted text-[10.5px]">
-                <li>
-                  Click <strong>Pin On Top</strong> (or press <kbd className="px-1 rounded bg-black/5 font-mono">Ctrl+Shift+A</kbd>) in Sparkie's top bar.
-                </li>
-                <li>
-                  Open your browser (Brave / Chrome) with <strong>Pinterest</strong> or <strong>YouTube</strong>.
-                </li>
-                <li>
-                  Snap your browser to the right side of your screen: you have your <strong>real saved Pinterest boards</strong> and <strong>ad-free YouTube</strong>!
-                </li>
-                <li>
-                  <strong>Drag any pin or image directly from your browser</strong> across into Sparkie's infinite canvas!
-                </li>
-              </ol>
-            </div>
-          </div>
+        <div ref={containerRef} className="flex-1 relative w-full h-full bg-white overflow-hidden">
+          {!inTauri && (
+            <iframe
+              src={currentUrl}
+              title="Reference Browser"
+              className="w-full h-full border-0"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+            />
+          )}
         </div>
       )}
     </div>
