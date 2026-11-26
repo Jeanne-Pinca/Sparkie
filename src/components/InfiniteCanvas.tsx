@@ -346,9 +346,9 @@ export const InfiniteCanvas: React.FC = () => {
           domCanvas.height = front.height;
           domCanvas.style.width = front.style.width;
           domCanvas.style.height = front.style.height;
-          domCanvas.style.left = front.style.left;
-          domCanvas.style.top = front.style.top;
         }
+        domCanvas.style.left = front.style.left;
+        domCanvas.style.top = front.style.top;
         const dCtx = domCanvas.getContext('2d');
         if (dCtx) {
           dCtx.setTransform(1, 0, 0, 1, 0, 0);
@@ -879,8 +879,10 @@ export const InfiniteCanvas: React.FC = () => {
       const ty = nextVp.y - base.y * scale;
       const gpuMatrix = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
 
+      const originX = canvasRectRef.current.offsetX;
+      const originY = canvasRectRef.current.offsetY;
       for (const domC of layerDomRefs.current.values()) {
-        domC.style.transformOrigin = '0 0';
+        domC.style.transformOrigin = `${originX}px ${originY}px`;
         domC.style.transform = gpuMatrix;
       }
 
@@ -2047,7 +2049,17 @@ export const InfiniteCanvas: React.FC = () => {
       }}
     >
       {/* Hidden composite canvas used for fast Alt-eyedropper pixel sampling */}
-      <canvas ref={staticCanvasRef} className="absolute pointer-events-none opacity-0" style={{ zIndex: 0 }} />
+      <canvas
+        ref={staticCanvasRef}
+        className="absolute pointer-events-none opacity-0"
+        style={{
+          zIndex: 0,
+          left: `-${canvasRectRef.current.offsetX}px`,
+          top: `-${canvasRectRef.current.offsetY}px`,
+          width: `${canvasRectRef.current.overscanW}px`,
+          height: `${canvasRectRef.current.overscanH}px`,
+        }}
+      />
       <canvas ref={backStaticCanvasRef} className="hidden" />
 
       {/* Mirrorable Visual Stage (Press F to flip horizontally like CSP / Procreate!) */}
@@ -2066,7 +2078,13 @@ export const InfiniteCanvas: React.FC = () => {
                   else layerDomRefs.current.delete(group.layerId);
                 }}
                 className="absolute pointer-events-none"
-                style={{ zIndex: group.z }}
+                style={{
+                  zIndex: group.z,
+                  left: `-${canvasRectRef.current.offsetX}px`,
+                  top: `-${canvasRectRef.current.offsetY}px`,
+                  width: `${canvasRectRef.current.overscanW}px`,
+                  height: `${canvasRectRef.current.overscanH}px`,
+                }}
               />
             );
           }
@@ -2117,7 +2135,13 @@ export const InfiniteCanvas: React.FC = () => {
         <canvas
           ref={liveCanvasRef}
           className="absolute pointer-events-none"
-          style={{ zIndex: activeLayerRow ? activeLayerRow.effectiveZ : 500 }}
+          style={{
+            zIndex: activeLayerRow ? activeLayerRow.effectiveZ : 500,
+            left: `-${canvasRectRef.current.offsetX}px`,
+            top: `-${canvasRectRef.current.offsetY}px`,
+            width: `${canvasRectRef.current.overscanW}px`,
+            height: `${canvasRectRef.current.overscanH}px`,
+          }}
         />
 
         {/* CSP Unified Marching-Ants Lasso Selection Overlay */}
