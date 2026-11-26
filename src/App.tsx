@@ -4,6 +4,7 @@ import { InfiniteCanvas } from './components/InfiniteCanvas';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { FoldersView } from './components/FoldersView';
 import { BrowserView } from './components/BrowserView';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { useCanvasStore } from './store/useCanvasStore';
 import { setActivePressureConfig } from './utils/strokes';
 import { isTauriRuntime, pickBrowserScreenColor, pickScreenColorNative, hideInAppBrowser } from './utils/desktop';
@@ -224,8 +225,16 @@ export const App: React.FC = () => {
     >
       <TopBar />
 
-      {activeTab === 'folders' && <FoldersView />}
-      {activeTab === 'browser' && <BrowserView />}
+      {activeTab === 'folders' && (
+        <ErrorBoundary fallbackTitle="Folders dashboard encountered a problem">
+          <FoldersView />
+        </ErrorBoundary>
+      )}
+      {activeTab === 'browser' && (
+        <ErrorBoundary fallbackTitle="Reference browser encountered a problem">
+          <BrowserView />
+        </ErrorBoundary>
+      )}
 
       {/* Main Canvas View (supports 1-click Split-Screen with Reference Browser) */}
       <div
@@ -241,9 +250,11 @@ export const App: React.FC = () => {
           className="relative h-full overflow-hidden flex min-w-[280px]"
           style={{ flex: isBrowserSplit ? 1 - browserSplitRatio : 1 }}
         >
-          <WorkspaceShell>
-            <InfiniteCanvas />
-          </WorkspaceShell>
+          <ErrorBoundary fallbackTitle="Canvas workspace encountered a problem">
+            <WorkspaceShell>
+              <InfiniteCanvas />
+            </WorkspaceShell>
+          </ErrorBoundary>
         </div>
 
         {/* Draggable Divider between Canvas and Reference Browser */}

@@ -678,21 +678,24 @@ export const InfiniteCanvas: React.FC = () => {
     [addImage]
   );
 
-  // Debounced auto-thumbnail generation for Studio Folders view
-  const thumbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Debounced thumbnail generation only when artwork/items change (not while actively panning/zooming!)
   useEffect(() => {
-    if (thumbTimerRef.current) clearTimeout(thumbTimerRef.current);
-    thumbTimerRef.current = setTimeout(() => {
-      const thumb = generateBoardThumbnail(staticCanvasRef.current, items, viewport);
+    const timer = setTimeout(() => {
+      const thumb = generateBoardThumbnail(
+        staticCanvasRef.current,
+        canvasRectRef.current,
+        items,
+        viewport
+      );
       if (thumb) {
         setBoardThumbnail(thumb);
       }
-    }, 2000);
+    }, 6000);
 
     return () => {
-      if (thumbTimerRef.current) clearTimeout(thumbTimerRef.current);
+      clearTimeout(timer);
     };
-  }, [strokes.length, items, viewport, setBoardThumbnail]);
+  }, [strokes.length, items.length, setBoardThumbnail]);
 
   // Spacebar pan + Delete selected item + Ctrl+A + Ctrl+V paste image
   useEffect(() => {

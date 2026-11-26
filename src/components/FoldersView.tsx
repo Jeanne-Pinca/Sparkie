@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Copy,
   Download,
@@ -35,6 +35,12 @@ export const FoldersView: React.FC = () => {
   const importSparkieProject = useCanvasStore((s) => s.importSparkieProject);
   const showToast = useCanvasStore((s) => s.showToast);
 
+  // Refresh boards and folders lists on mount
+  useEffect(() => {
+    void useCanvasStore.getState().refreshBoardsList();
+    void useCanvasStore.getState().refreshStudioFolders();
+  }, []);
+
   // Active folder filter: 'all' | 'unorganized' | folderId
   const [selectedFolderId, setSelectedFolderId] = useState<string>('all');
   const [decorModalOpen, setDecorModalOpen] = useState(false);
@@ -42,14 +48,18 @@ export const FoldersView: React.FC = () => {
   const [menuOpenBoardId, setMenuOpenBoardId] = useState<string | null>(null);
   const [folderPickerBoardId, setFolderPickerBoardId] = useState<string | null>(null);
 
+  const safeBoardsList = Array.isArray(boardsList) ? boardsList : [];
+  const safeStudioFolders = Array.isArray(studioFolders) ? studioFolders : [];
+
   // Filter boards based on selected folder tab
-  const filteredBoards = boardsList.filter((b) => {
+  const filteredBoards = safeBoardsList.filter((b) => {
+    if (!b) return false;
     if (selectedFolderId === 'all') return true;
     if (selectedFolderId === 'unorganized') return !b.folderId;
     return b.folderId === selectedFolderId;
   });
 
-  const activeFolder = studioFolders.find((f) => f.id === selectedFolderId);
+  const activeFolder = safeStudioFolders.find((f) => f && f.id === selectedFolderId);
 
   const handleCreateFolder = () => {
     setEditingFolder(null);
@@ -107,8 +117,8 @@ export const FoldersView: React.FC = () => {
   };
 
   const formatRelativeTime = (timestamp?: number) => {
-    if (!timestamp) return 'recently';
-    const diff = Date.now() - timestamp;
+    if (!timestamp || typeof timestamp !== 'number' || isNaN(timestamp)) return 'recently';
+    const diff = Math.max(0, Date.now() - timestamp);
     const minutes = Math.floor(diff / 60000);
     if (minutes < 1) return 'just now';
     if (minutes < 60) return `${minutes}m ago`;
@@ -319,7 +329,7 @@ export const FoldersView: React.FC = () => {
                     className="h-32 rounded-2xl mb-3 flex items-center justify-center relative overflow-hidden shadow-inner border border-black/5"
                     style={{
                       background: b.thumbnailUrl
-                        ? `url(${b.thumbnailUrl}) center / cover no-repeat`
+                        ? `url("${b.thumbnailUrl}") center / cover no-repeat`
                         : 'linear-gradient(135deg, #FFD6E5 0%, #E57399 65%, #7D4E65 100%)',
                     }}
                   >
@@ -505,7 +515,7 @@ export const FoldersView: React.FC = () => {
 
                 {/* Card Footer */}
                 <div className="px-1 pt-1 border-t border-black/5 flex items-center justify-between text-[11px] opacity-65">
-                  <span>{b.items.length} items</span>
+                  <span>{Array.isArray(b.items) ? b.items.length : 0} items</span>
                   <span>{formatRelativeTime(b.updatedAt)}</span>
                 </div>
               </div>

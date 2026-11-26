@@ -487,7 +487,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         listBoards(),
         listStudioFolders(),
       ]);
-      set({ boardsList: allBoards, studioFolders: allFolders });
+      set({
+        boardsList: Array.isArray(allBoards) ? allBoards : [],
+        studioFolders: Array.isArray(allFolders) ? allFolders : [],
+      });
       if (saved) {
         const hasSavedFolders = Array.isArray(saved.folders);
         const loadedFolders: LayerFolder[] = hasSavedFolders
@@ -495,15 +498,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           : DEFAULT_FOLDERS;
         const defaultItemParent = hasSavedFolders ? null : DEFAULT_ITEMS_FOLDER_ID;
 
-        const loadedItems = saved.items.map((it, idx) => ({
-          ...it,
-          parentId: it.parentId !== undefined ? it.parentId : defaultItemParent,
-          order: it.order ?? it.zIndex ?? idx + 1,
-          opacity: it.opacity ?? 1,
-        }));
+        const loadedItems = Array.isArray(saved.items)
+          ? saved.items.map((it, idx) => ({
+              ...it,
+              parentId: it.parentId !== undefined ? it.parentId : defaultItemParent,
+              order: it.order ?? it.zIndex ?? idx + 1,
+              opacity: it.opacity ?? 1,
+            }))
+          : [];
 
         const loadedLayers =
-          saved.layers && saved.layers.length > 0
+          Array.isArray(saved.layers) && saved.layers.length > 0
             ? saved.layers.map((l, idx) => ({
                 ...l,
                 zIndex: l.zIndex ?? 10 + idx,
@@ -523,16 +528,16 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           boardTabs: [{ id: targetBoardId, name: saved.name || 'My Studio Board' }],
           activeBoardTabId: targetBoardId,
           items: loadedItems,
-          strokes: saved.strokes,
+          strokes: Array.isArray(saved.strokes) ? saved.strokes : [],
           layers: loadedLayers,
           folders: loadedFolders,
-          savedBrushPresets: saved.savedBrushPresets ?? [],
+          savedBrushPresets: Array.isArray(saved.savedBrushPresets) ? saved.savedBrushPresets : [],
           activeLayerId: activeId,
           selectedLayerKeys: [nodeKey('layer', activeId)],
           past: [],
           future: [],
-          viewport: saved.viewport,
-          theme: saved.theme,
+          viewport: saved.viewport || { x: 0, y: 0, zoom: 1 },
+          theme: saved.theme || 'babypink',
           stabilization: saved.stabilization ?? 25,
           pressureCurve: saved.pressureCurve ?? [0.25, 0.35, 0.75, 0.85],
           pressureAffectsSize: saved.pressureAffectsSize ?? true,
@@ -564,7 +569,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   setBoardThumbnail: (url: string) => {
     set({ boardThumbnailUrl: url });
-    void persistNow(get());
+    scheduleSave(get);
   },
 
   refreshBoardsList: async () => {
@@ -586,15 +591,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const loadedFolders = hasSavedFolders ? saved.folders! : DEFAULT_FOLDERS;
     const defaultItemParent = hasSavedFolders ? null : DEFAULT_ITEMS_FOLDER_ID;
 
-    const loadedItems = saved.items.map((it, idx) => ({
-      ...it,
-      parentId: it.parentId !== undefined ? it.parentId : defaultItemParent,
-      order: it.order ?? it.zIndex ?? idx + 1,
-      opacity: it.opacity ?? 1,
-    }));
+    const loadedItems = Array.isArray(saved.items)
+      ? saved.items.map((it, idx) => ({
+          ...it,
+          parentId: it.parentId !== undefined ? it.parentId : defaultItemParent,
+          order: it.order ?? it.zIndex ?? idx + 1,
+          opacity: it.opacity ?? 1,
+        }))
+      : [];
 
     const loadedLayers =
-      saved.layers && saved.layers.length > 0
+      Array.isArray(saved.layers) && saved.layers.length > 0
         ? saved.layers.map((l, idx) => ({
             ...l,
             zIndex: l.zIndex ?? 10 + idx,
@@ -606,22 +613,22 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const activeId = loadedLayers[loadedLayers.length - 1].id;
     set({
       boardId: saved.id,
-      boardName: saved.name,
+      boardName: saved.name || 'Untitled Board',
       boardFolderId: saved.folderId ?? null,
       boardFilePath: saved.filePath ?? null,
       boardFileHandle: null,
       boardThumbnailUrl: saved.thumbnailUrl ?? null,
       items: loadedItems,
-      strokes: saved.strokes,
+      strokes: Array.isArray(saved.strokes) ? saved.strokes : [],
       layers: loadedLayers,
       folders: loadedFolders,
-      savedBrushPresets: saved.savedBrushPresets ?? [],
+      savedBrushPresets: Array.isArray(saved.savedBrushPresets) ? saved.savedBrushPresets : [],
       activeLayerId: activeId,
       selectedLayerKeys: [nodeKey('layer', activeId)],
       past: [],
       future: [],
-      viewport: saved.viewport,
-      theme: saved.theme,
+      viewport: saved.viewport || { x: 0, y: 0, zoom: 1 },
+      theme: saved.theme || 'babypink',
       stabilization: saved.stabilization ?? 25,
       pressureCurve: saved.pressureCurve ?? [0.25, 0.35, 0.75, 0.85],
       pressureAffectsSize: saved.pressureAffectsSize ?? true,
@@ -631,7 +638,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       allowPenToType: saved.allowPenToType ?? false,
       autoSaveMode: saved.autoSaveMode ?? '30min',
       activeTab: 'canvas',
-      boardTabs: [{ id: saved.id, name: saved.name }],
+      boardTabs: [{ id: saved.id, name: saved.name || 'Untitled Board' }],
       activeBoardTabId: saved.id,
     });
 

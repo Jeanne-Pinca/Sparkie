@@ -87,29 +87,38 @@ export async function setActiveBoardId(id: string): Promise<void> {
 }
 
 export async function loadBoard(id?: string): Promise<BoardRecord | undefined> {
-  const targetId = id || (await getActiveBoardId());
-  const found = await db.boards.get(targetId);
-  if (found) return found;
+  try {
+    const targetId = id || (await getActiveBoardId());
+    const found = await db.boards.get(targetId);
+    if (found) return found;
 
-  // Fallback to default studio board if specific target was missing
-  if (targetId !== DEFAULT_BOARD_ID) {
-    return db.boards.get(DEFAULT_BOARD_ID);
+    // Fallback to default studio board if specific target was missing
+    if (targetId !== DEFAULT_BOARD_ID) {
+      return await db.boards.get(DEFAULT_BOARD_ID);
+    }
+    return undefined;
+  } catch (err) {
+    console.error('Sparkie loadBoard error:', err);
+    return undefined;
   }
-  return undefined;
 }
 
 export async function saveBoard(
   record: Omit<BoardRecord, 'updatedAt'> & { id?: string; updatedAt?: number }
 ): Promise<void> {
-  const targetId = record.id || DEFAULT_BOARD_ID;
-  const existing = await db.boards.get(targetId);
-  await db.boards.put({
-    ...record,
-    id: targetId,
-    createdAt: existing?.createdAt || record.createdAt || Date.now(),
-    updatedAt: Date.now(),
-  });
-  await setActiveBoardId(targetId);
+  try {
+    const targetId = record.id || DEFAULT_BOARD_ID;
+    const existing = await db.boards.get(targetId);
+    await db.boards.put({
+      ...record,
+      id: targetId,
+      createdAt: existing?.createdAt || record.createdAt || Date.now(),
+      updatedAt: Date.now(),
+    });
+    await setActiveBoardId(targetId);
+  } catch (err) {
+    console.error('Sparkie saveBoard error:', err);
+  }
 }
 
 export async function listBoards(): Promise<BoardRecord[]> {
