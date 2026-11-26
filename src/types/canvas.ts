@@ -70,6 +70,50 @@ export interface LayerFolder {
   order: number;
 }
 
+export interface StudioFolder {
+  id: string;
+  name: string;
+  tint: string;
+  sticker: string;
+  coverImage?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface BoardSummary {
+  id: string;
+  name: string;
+  folderId?: string | null;
+  filePath?: string | null;
+  thumbnailUrl?: string;
+  itemCount: number;
+  strokeCount: number;
+  updatedAt: number;
+  createdAt?: number;
+}
+
+export interface SparkieProjectFile {
+  format: 'sparkie';
+  version: '1.0.0';
+  appVersion: string;
+  savedAt: number;
+  board: {
+    id: string;
+    name: string;
+    folderId?: string | null;
+    thumbnailUrl?: string;
+  };
+  viewport: Viewport;
+  theme: ThemeName;
+  layers: Layer[];
+  folders: LayerFolder[];
+  items: CanvasItem[];
+  strokes: StrokeItem[];
+  savedBrushPresets?: SparkieBrushPreset[];
+  stabilization?: number;
+  showDotGrid?: boolean;
+}
+
 export interface Layer {
   id: string;
   name: string;

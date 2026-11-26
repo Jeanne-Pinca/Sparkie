@@ -1,5 +1,22 @@
 import { create } from 'zustand';
-import { loadBoard, saveBoard } from '../db/storage';
+import {
+  createBoard,
+  deleteBoard,
+  deleteStudioFolder,
+  duplicateBoard,
+  listBoards,
+  listStudioFolders,
+  loadBoard,
+  saveBoard,
+  saveStudioFolder as persistStudioFolder,
+  setActiveBoardId,
+  DEFAULT_BOARD_ID,
+  type BoardRecord,
+} from '../db/storage';
+import {
+  openSparkieFileDialog,
+  saveSparkieFile,
+} from '../utils/sparkieFile';
 import { combineSelection } from '../utils/selection';
 import {
   buildFlattenedLayerTree,
@@ -23,7 +40,9 @@ import type {
   PixelStampData,
   SelectionRegion,
   SparkieBrushPreset,
+  SparkieProjectFile,
   StrokeItem,
+  StudioFolder,
   SwatchItem,
   TextItem,
   ThemeName,
@@ -47,7 +66,15 @@ interface HistorySnapshot {
 const MAX_HISTORY = 50;
 
 interface CanvasState {
+  boardId: string;
   boardName: string;
+  boardFolderId: string | null;
+  boardFilePath: string | null;
+  boardFileHandle: any | null;
+  boardThumbnailUrl: string | null;
+  boardsList: BoardRecord[];
+  studioFolders: StudioFolder[];
+  isSaving: boolean;
   activeTab: WorkspaceTab;
   boardTabs: BoardTab[];
   activeBoardTabId: string;
@@ -169,6 +196,27 @@ interface CanvasState {
   toggleGrayscale: () => void;
   setAlwaysOnTop: (value: boolean) => void;
   showToast: (msg: string) => void;
+
+  // Board & File Management
+  setBoardName: (name: string) => void;
+  setBoardThumbnail: (url: string) => void;
+  refreshBoardsList: () => Promise<void>;
+  refreshStudioFolders: () => Promise<void>;
+  loadBoardById: (id: string) => Promise<void>;
+  createNewBoard: (name?: string, folderId?: string | null) => Promise<string>;
+  duplicateBoardById: (id: string) => Promise<string | undefined>;
+  deleteBoardById: (id: string) => Promise<void>;
+  renameBoardById: (id: string, name: string) => Promise<void>;
+  setBoardFolder: (boardId: string, folderId: string | null) => Promise<void>;
+  saveStudioFolder: (folder: StudioFolder) => Promise<void>;
+  deleteStudioFolder: (folderId: string) => Promise<void>;
+  saveToSparkieFile: (saveAs?: boolean) => Promise<void>;
+  openSparkieFile: () => Promise<void>;
+  importSparkieProject: (
+    project: SparkieProjectFile,
+    fileName?: string,
+    handle?: any
+  ) => Promise<void>;
 
   // Item CRUD
   addImage: (src: string, name: string, x: number, y: number, width: number, height: number) => void;
@@ -331,7 +379,11 @@ function getNextOrderInParent(
 function persistNow(state: CanvasState): Promise<void> {
   if (!state.isLoaded) return Promise.resolve();
   return saveBoard({
+    id: state.boardId,
     name: state.boardName,
+    folderId: state.boardFolderId,
+    filePath: state.boardFilePath,
+    thumbnailUrl: state.boardThumbnailUrl || undefined,
     items: state.items,
     strokes: state.strokes,
     layers: state.layers,
@@ -360,10 +412,18 @@ function scheduleSave(get: () => CanvasState) {
 }
 
 export const useCanvasStore = create<CanvasState>((set, get) => ({
+  boardId: DEFAULT_BOARD_ID,
   boardName: 'My Studio Board',
+  boardFolderId: null,
+  boardFilePath: null,
+  boardFileHandle: null,
+  boardThumbnailUrl: null,
+  boardsList: [],
+  studioFolders: [],
+  isSaving: false,
   activeTab: 'canvas',
-  boardTabs: [{ id: 'default', name: 'My Studio Board' }],
-  activeBoardTabId: 'default',
+  boardTabs: [{ id: DEFAULT_BOARD_ID, name: 'My Studio Board' }],
+  activeBoardTabId: DEFAULT_BOARD_ID,
   isBrowserSplit: false,
   browserSplitRatio: 0.38,
   browserIsHibernated: false,
@@ -422,7 +482,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   hydrate: async () => {
     try {
-      const saved = await loadBoard();
+      const [saved, allBoards, allFolders] = await Promise.all([
+        loadBoard(),
+        listBoards(),
+        listStudioFolders(),
+      ]);
+      set({ boardsList: allBoards, studioFolders: allFolders });
       if (saved) {
         const hasSavedFolders = Array.isArray(saved.folders);
         const loadedFolders: LayerFolder[] = hasSavedFolders
@@ -448,8 +513,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
             : DEFAULT_LAYERS;
 
         const activeId = loadedLayers[loadedLayers.length - 1].id;
+        const targetBoardId = saved.id || DEFAULT_BOARD_ID;
         set({
-          boardName: saved.name,
+          boardId: targetBoardId,
+          boardName: saved.name || 'My Studio Board',
+          boardFolderId: saved.folderId ?? null,
+          boardFilePath: saved.filePath ?? null,
+          boardThumbnailUrl: saved.thumbnailUrl ?? null,
+          boardTabs: [{ id: targetBoardId, name: saved.name || 'My Studio Board' }],
+          activeBoardTabId: targetBoardId,
           items: loadedItems,
           strokes: saved.strokes,
           layers: loadedLayers,
@@ -478,6 +550,276 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     } catch {
       set({ isLoaded: true });
     }
+  },
+
+  setBoardName: (name: string) => {
+    const trimmed = name.trim() || 'Untitled Board';
+    set((s) => ({
+      boardName: trimmed,
+      boardTabs: s.boardTabs.map((t) => (t.id === s.activeBoardTabId ? { ...t, name: trimmed } : t)),
+    }));
+    scheduleSave(get);
+    void get().refreshBoardsList();
+  },
+
+  setBoardThumbnail: (url: string) => {
+    set({ boardThumbnailUrl: url });
+    void persistNow(get());
+  },
+
+  refreshBoardsList: async () => {
+    const boards = await listBoards();
+    set({ boardsList: boards });
+  },
+
+  refreshStudioFolders: async () => {
+    const folders = await listStudioFolders();
+    set({ studioFolders: folders });
+  },
+
+  loadBoardById: async (id: string) => {
+    await persistNow(get());
+    const saved = await loadBoard(id);
+    if (!saved) return;
+
+    const hasSavedFolders = Array.isArray(saved.folders) && saved.folders.length > 0;
+    const loadedFolders = hasSavedFolders ? saved.folders! : DEFAULT_FOLDERS;
+    const defaultItemParent = hasSavedFolders ? null : DEFAULT_ITEMS_FOLDER_ID;
+
+    const loadedItems = saved.items.map((it, idx) => ({
+      ...it,
+      parentId: it.parentId !== undefined ? it.parentId : defaultItemParent,
+      order: it.order ?? it.zIndex ?? idx + 1,
+      opacity: it.opacity ?? 1,
+    }));
+
+    const loadedLayers =
+      saved.layers && saved.layers.length > 0
+        ? saved.layers.map((l, idx) => ({
+            ...l,
+            zIndex: l.zIndex ?? 10 + idx,
+            parentId: l.parentId !== undefined ? l.parentId : null,
+            order: l.order ?? l.zIndex ?? 10 + idx,
+          }))
+        : DEFAULT_LAYERS;
+
+    const activeId = loadedLayers[loadedLayers.length - 1].id;
+    set({
+      boardId: saved.id,
+      boardName: saved.name,
+      boardFolderId: saved.folderId ?? null,
+      boardFilePath: saved.filePath ?? null,
+      boardFileHandle: null,
+      boardThumbnailUrl: saved.thumbnailUrl ?? null,
+      items: loadedItems,
+      strokes: saved.strokes,
+      layers: loadedLayers,
+      folders: loadedFolders,
+      savedBrushPresets: saved.savedBrushPresets ?? [],
+      activeLayerId: activeId,
+      selectedLayerKeys: [nodeKey('layer', activeId)],
+      past: [],
+      future: [],
+      viewport: saved.viewport,
+      theme: saved.theme,
+      stabilization: saved.stabilization ?? 25,
+      pressureCurve: saved.pressureCurve ?? [0.25, 0.35, 0.75, 0.85],
+      pressureAffectsSize: saved.pressureAffectsSize ?? true,
+      pressureAffectsOpacity: saved.pressureAffectsOpacity ?? true,
+      showDotGrid: saved.showDotGrid ?? true,
+      showBrushCursor: saved.showBrushCursor ?? true,
+      allowPenToType: saved.allowPenToType ?? false,
+      autoSaveMode: saved.autoSaveMode ?? '30min',
+      activeTab: 'canvas',
+      boardTabs: [{ id: saved.id, name: saved.name }],
+      activeBoardTabId: saved.id,
+    });
+
+    await setActiveBoardId(saved.id);
+    await get().refreshBoardsList();
+  },
+
+  createNewBoard: async (name?: string, folderId?: string | null) => {
+    await persistNow(get());
+    const newBoard = await createBoard(name, folderId);
+    await get().loadBoardById(newBoard.id);
+    get().showToast(`Created "${newBoard.name}" ✦`);
+    return newBoard.id;
+  },
+
+  duplicateBoardById: async (id: string) => {
+    const dup = await duplicateBoard(id);
+    if (dup) {
+      await get().refreshBoardsList();
+      get().showToast(`Duplicated "${dup.name}" ✦`);
+      return dup.id;
+    }
+    return undefined;
+  },
+
+  deleteBoardById: async (id: string) => {
+    const isCurrent = get().boardId === id;
+    await deleteBoard(id);
+    await get().refreshBoardsList();
+    if (isCurrent) {
+      const remaining = await listBoards();
+      if (remaining.length > 0) {
+        await get().loadBoardById(remaining[0].id);
+      } else {
+        const fresh = await createBoard('My Studio Board', null);
+        await get().loadBoardById(fresh.id);
+      }
+    }
+    get().showToast('Board deleted');
+  },
+
+  renameBoardById: async (id: string, name: string) => {
+    const trimmed = name.trim() || 'Untitled Board';
+    if (get().boardId === id) {
+      get().setBoardName(trimmed);
+    } else {
+      const b = await loadBoard(id);
+      if (b) {
+        await saveBoard({ ...b, name: trimmed });
+        await get().refreshBoardsList();
+      }
+    }
+  },
+
+  setBoardFolder: async (boardId: string, folderId: string | null) => {
+    if (get().boardId === boardId) {
+      set({ boardFolderId: folderId });
+      await persistNow(get());
+    } else {
+      const b = await loadBoard(boardId);
+      if (b) {
+        await saveBoard({ ...b, folderId });
+      }
+    }
+    await get().refreshBoardsList();
+  },
+
+  saveStudioFolder: async (folder: StudioFolder) => {
+    await persistStudioFolder(folder);
+    await get().refreshStudioFolders();
+    get().showToast(`Saved folder "${folder.name}" ✦`);
+  },
+
+  deleteStudioFolder: async (folderId: string) => {
+    await deleteStudioFolder(folderId);
+    await Promise.all([get().refreshStudioFolders(), get().refreshBoardsList()]);
+    get().showToast('Folder deleted');
+  },
+
+  saveToSparkieFile: async (saveAs = false) => {
+    const s = get();
+    try {
+      set({ isSaving: true });
+      const handleToUse = saveAs ? undefined : s.boardFileHandle;
+      const result = await saveSparkieFile(
+        {
+          id: s.boardId,
+          name: s.boardName,
+          folderId: s.boardFolderId,
+          thumbnailUrl: s.boardThumbnailUrl || undefined,
+          viewport: s.viewport,
+          theme: s.theme,
+          layers: s.layers,
+          folders: s.folders,
+          items: s.items,
+          strokes: s.strokes,
+          savedBrushPresets: s.savedBrushPresets,
+          stabilization: s.stabilization,
+          showDotGrid: s.showDotGrid,
+        },
+        handleToUse
+      );
+
+      set({
+        boardFilePath: result.fileName,
+        boardFileHandle: result.handle || s.boardFileHandle,
+        isSaving: false,
+      });
+      await persistNow(get());
+      await get().refreshBoardsList();
+      get().showToast(`Saved "${result.fileName}" ✦`);
+    } catch (err: any) {
+      set({ isSaving: false });
+      if (err?.message !== 'Save cancelled') {
+        get().showToast(err?.message || 'Failed to save project');
+      }
+    }
+  },
+
+  openSparkieFile: async () => {
+    try {
+      const { project, fileName, handle } = await openSparkieFileDialog();
+      await get().importSparkieProject(project, fileName, handle);
+    } catch (err: any) {
+      if (err?.message !== 'Open cancelled') {
+        get().showToast(err?.message || 'Failed to open project');
+      }
+    }
+  },
+
+  importSparkieProject: async (project, fileName, handle) => {
+    await persistNow(get());
+
+    const boardId = project.board.id || `board-${Date.now().toString(36)}`;
+    const boardName =
+      project.board.name || fileName?.replace(/\.sparkie$/i, '') || 'Imported Board';
+
+    const hasFolders = Array.isArray(project.folders) && project.folders.length > 0;
+    const loadedFolders = hasFolders ? project.folders : DEFAULT_FOLDERS;
+    const defaultItemParent = hasFolders ? null : DEFAULT_ITEMS_FOLDER_ID;
+
+    const loadedItems = (project.items || []).map((it, idx) => ({
+      ...it,
+      parentId: it.parentId !== undefined ? it.parentId : defaultItemParent,
+      order: it.order ?? it.zIndex ?? idx + 1,
+      opacity: it.opacity ?? 1,
+    }));
+
+    const loadedLayers =
+      project.layers && project.layers.length > 0
+        ? project.layers.map((l, idx) => ({
+            ...l,
+            zIndex: l.zIndex ?? 10 + idx,
+            parentId: l.parentId !== undefined ? l.parentId : null,
+            order: l.order ?? l.zIndex ?? 10 + idx,
+          }))
+        : DEFAULT_LAYERS;
+
+    const activeId = loadedLayers[loadedLayers.length - 1].id;
+
+    set({
+      boardId,
+      boardName,
+      boardFolderId: project.board.folderId ?? null,
+      boardFilePath: fileName || `${boardName}.sparkie`,
+      boardFileHandle: handle || null,
+      boardThumbnailUrl: project.board.thumbnailUrl || null,
+      items: loadedItems,
+      strokes: project.strokes || [],
+      layers: loadedLayers,
+      folders: loadedFolders,
+      savedBrushPresets: project.savedBrushPresets || [],
+      activeLayerId: activeId,
+      selectedLayerKeys: [nodeKey('layer', activeId)],
+      past: [],
+      future: [],
+      viewport: project.viewport || { x: 0, y: 0, zoom: 1 },
+      theme: project.theme || 'babypink',
+      stabilization: project.stabilization ?? 25,
+      showDotGrid: project.showDotGrid ?? true,
+      activeTab: 'canvas',
+      boardTabs: [{ id: boardId, name: boardName }],
+      activeBoardTabId: boardId,
+    });
+
+    await persistNow(get());
+    await get().refreshBoardsList();
+    get().showToast(`Loaded "${boardName}" ✦`);
   },
 
   pushHistory: () => {

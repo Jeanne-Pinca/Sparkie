@@ -5,6 +5,7 @@ import type {
   LayerFolder,
   SparkieBrushPreset,
   StrokeItem,
+  StudioFolder,
   ThemeName,
   Viewport,
 } from '../types/canvas';
@@ -12,6 +13,9 @@ import type {
 export interface BoardRecord {
   id: string;
   name: string;
+  folderId?: string | null;
+  filePath?: string | null;
+  thumbnailUrl?: string;
   items: CanvasItem[];
   strokes: StrokeItem[];
   layers?: Layer[];
@@ -27,16 +31,29 @@ export interface BoardRecord {
   showBrushCursor?: boolean;
   allowPenToType?: boolean;
   autoSaveMode?: 'instant' | '30min';
+  createdAt?: number;
   updatedAt: number;
+}
+
+interface MetaRecord {
+  key: string;
+  value: string;
 }
 
 class SparkieDatabase extends Dexie {
   boards!: EntityTable<BoardRecord, 'id'>;
+  studioFolders!: EntityTable<StudioFolder, 'id'>;
+  meta!: EntityTable<MetaRecord, 'key'>;
 
   constructor() {
     super('sparkie_db');
     this.version(1).stores({
       boards: 'id, updatedAt',
+    });
+    this.version(2).stores({
+      boards: 'id, folderId, updatedAt',
+      studioFolders: 'id, updatedAt',
+      meta: 'key',
     });
   }
 }
@@ -45,14 +62,150 @@ export const db = new SparkieDatabase();
 
 export const DEFAULT_BOARD_ID = 'default-studio';
 
-export async function loadBoard(): Promise<BoardRecord | undefined> {
-  return db.boards.get(DEFAULT_BOARD_ID);
+export async function getActiveBoardId(): Promise<string> {
+  try {
+    const meta = await db.meta.get('activeBoardId');
+    if (meta?.value) {
+      const exists = await db.boards.get(meta.value);
+      if (exists) return meta.value;
+    }
+    const defaultBoard = await db.boards.get(DEFAULT_BOARD_ID);
+    if (defaultBoard) return DEFAULT_BOARD_ID;
+    const first = await db.boards.orderBy('updatedAt').reverse().first();
+    return first?.id || DEFAULT_BOARD_ID;
+  } catch {
+    return DEFAULT_BOARD_ID;
+  }
 }
 
-export async function saveBoard(record: Omit<BoardRecord, 'id' | 'updatedAt'>): Promise<void> {
+export async function setActiveBoardId(id: string): Promise<void> {
+  try {
+    await db.meta.put({ key: 'activeBoardId', value: id });
+  } catch {
+    // Non-critical meta save
+  }
+}
+
+export async function loadBoard(id?: string): Promise<BoardRecord | undefined> {
+  const targetId = id || (await getActiveBoardId());
+  const found = await db.boards.get(targetId);
+  if (found) return found;
+
+  // Fallback to default studio board if specific target was missing
+  if (targetId !== DEFAULT_BOARD_ID) {
+    return db.boards.get(DEFAULT_BOARD_ID);
+  }
+  return undefined;
+}
+
+export async function saveBoard(
+  record: Omit<BoardRecord, 'updatedAt'> & { id?: string; updatedAt?: number }
+): Promise<void> {
+  const targetId = record.id || DEFAULT_BOARD_ID;
+  const existing = await db.boards.get(targetId);
   await db.boards.put({
     ...record,
-    id: DEFAULT_BOARD_ID,
+    id: targetId,
+    createdAt: existing?.createdAt || record.createdAt || Date.now(),
     updatedAt: Date.now(),
   });
+  await setActiveBoardId(targetId);
+}
+
+export async function listBoards(): Promise<BoardRecord[]> {
+  try {
+    return await db.boards.orderBy('updatedAt').reverse().toArray();
+  } catch {
+    return [];
+  }
+}
+
+export async function createBoard(
+  name?: string,
+  folderId?: string | null,
+  initialData?: Partial<BoardRecord>
+): Promise<BoardRecord> {
+  const newId = `board-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const now = Date.now();
+  const board: BoardRecord = {
+    id: newId,
+    name: name?.trim() || 'New Studio Board',
+    folderId: folderId ?? null,
+    items: initialData?.items || [],
+    strokes: initialData?.strokes || [],
+    layers: initialData?.layers || [
+      {
+        id: 'layer-1',
+        name: 'Sketch Layer 1',
+        visible: true,
+        opacity: 1,
+        zIndex: 10,
+        parentId: null,
+        order: 1,
+      },
+    ],
+    folders: initialData?.folders || [],
+    viewport: initialData?.viewport || { x: 0, y: 0, zoom: 1 },
+    theme: initialData?.theme || 'babypink',
+    createdAt: now,
+    updatedAt: now,
+    ...initialData,
+  };
+  await db.boards.put(board);
+  await setActiveBoardId(newId);
+  return board;
+}
+
+export async function duplicateBoard(id: string): Promise<BoardRecord | undefined> {
+  const orig = await db.boards.get(id);
+  if (!orig) return undefined;
+  const newId = `board-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+  const now = Date.now();
+  const duplicated: BoardRecord = {
+    ...orig,
+    id: newId,
+    name: `${orig.name} (Copy)`,
+    createdAt: now,
+    updatedAt: now,
+    filePath: null, // Reset disk file association for copies
+  };
+  await db.boards.put(duplicated);
+  return duplicated;
+}
+
+export async function deleteBoard(id: string): Promise<void> {
+  await db.boards.delete(id);
+  const activeId = await getActiveBoardId();
+  if (activeId === id) {
+    const remaining = await listBoards();
+    if (remaining.length > 0) {
+      await setActiveBoardId(remaining[0].id);
+    } else {
+      await setActiveBoardId(DEFAULT_BOARD_ID);
+    }
+  }
+}
+
+export async function listStudioFolders(): Promise<StudioFolder[]> {
+  try {
+    return await db.studioFolders.orderBy('updatedAt').reverse().toArray();
+  } catch {
+    return [];
+  }
+}
+
+export async function saveStudioFolder(folder: StudioFolder): Promise<void> {
+  await db.studioFolders.put({
+    ...folder,
+    updatedAt: Date.now(),
+  });
+}
+
+export async function deleteStudioFolder(folderId: string): Promise<void> {
+  await db.studioFolders.delete(folderId);
+  // Unlink any boards that belonged to this folder
+  const boardsInFolder = await db.boards.where('folderId').equals(folderId).toArray();
+  for (const b of boardsInFolder) {
+    await db.boards.update(b.id, { folderId: null });
+  }
 }

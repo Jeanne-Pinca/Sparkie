@@ -10,6 +10,7 @@ import {
   Plus,
   Redo2,
   RotateCcw,
+  Save,
   Settings,
   Sparkles,
   Undo2,
@@ -35,6 +36,9 @@ export const TopBar: React.FC = () => {
   const zoom = useCanvasStore((s) => s.viewport.zoom);
   const canUndo = useCanvasStore((s) => s.past.length > 0);
   const canRedo = useCanvasStore((s) => s.future.length > 0);
+  const saveToSparkieFile = useCanvasStore((s) => s.saveToSparkieFile);
+  const isSaving = useCanvasStore((s) => s.isSaving);
+  const boardFilePath = useCanvasStore((s) => s.boardFilePath);
 
   const setActiveTab = useCanvasStore((s) => s.setActiveTab);
   const addBoardTab = useCanvasStore((s) => s.addBoardTab);
@@ -347,6 +351,30 @@ export const TopBar: React.FC = () => {
               <Redo2 size={13} />
             </button>
           </div>
+
+          {/* Quick Save / Export Project Button */}
+          <button
+            type="button"
+            onClick={() => void saveToSparkieFile(false)}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              void saveToSparkieFile(true);
+            }}
+            className="px-2 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1.5 transition-all hover:opacity-85"
+            style={{
+              background: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-main)',
+            }}
+            title={
+              boardFilePath
+                ? `Save to ${boardFilePath} (Ctrl+S, Right-click or Ctrl+Shift+S for Save As)`
+                : 'Save as .sparkie project (Ctrl+S)'
+            }
+          >
+            <Save size={13} style={{ color: 'var(--accent)' }} />
+            <span className="hidden md:inline">{isSaving ? 'Saving...' : 'Save'}</span>
+          </button>
 
           <button
             type="button"

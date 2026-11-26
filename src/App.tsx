@@ -25,6 +25,8 @@ export const App: React.FC = () => {
   const pressureAffectsSize = useCanvasStore((s) => s.pressureAffectsSize);
   const pressureAffectsOpacity = useCanvasStore((s) => s.pressureAffectsOpacity);
   const saveNow = useCanvasStore((s) => s.saveNow);
+  const saveToSparkieFile = useCanvasStore((s) => s.saveToSparkieFile);
+  const openSparkieFile = useCanvasStore((s) => s.openSparkieFile);
   const hydrate = useCanvasStore((s) => s.hydrate);
 
   const [penActive, setPenActive] = useState(false);
@@ -42,9 +44,24 @@ export const App: React.FC = () => {
   // Periodic 30-min Auto-Save + Ctrl+S manual save + save before closing window
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement;
+      const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
+      if (inInput) return;
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
-        void saveNow(false);
+        if (e.shiftKey) {
+          void saveToSparkieFile(true); // Save As...
+        } else {
+          void saveToSparkieFile(false); // Quick Save
+        }
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        void openSparkieFile();
+        return;
       }
     };
     const onBeforeUnload = () => {
@@ -65,7 +82,7 @@ export const App: React.FC = () => {
       window.removeEventListener('beforeunload', onBeforeUnload);
       if (interval) clearInterval(interval);
     };
-  }, [autoSaveMode, saveNow]);
+  }, [autoSaveMode, saveNow, saveToSparkieFile, openSparkieFile]);
 
   // Block Windows Ink Pen-to-Type / Shell Handwriting whenever the stylus is hovering or tapping
   useEffect(() => {

@@ -34,6 +34,8 @@ import {
   stepLiquifySession,
   type LiquifySession,
 } from '../utils/liquify';
+import { parseSparkieProject } from '../utils/sparkieFile';
+import { generateBoardThumbnail } from '../utils/thumbnail';
 import type { BrushType, CanvasItem, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
 
 const BRUSH_TOOLS: BrushType[] = [
@@ -137,6 +139,8 @@ export const InfiniteCanvas: React.FC = () => {
   const patchStrokeStampUrl = useCanvasStore((s) => s.patchStrokeStampUrl);
   const applyLassoPolygon = useCanvasStore((s) => s.applyLassoPolygon);
   const setSelectionRegion = useCanvasStore((s) => s.setSelectionRegion);
+  const importSparkieProject = useCanvasStore((s) => s.importSparkieProject);
+  const setBoardThumbnail = useCanvasStore((s) => s.setBoardThumbnail);
   const commitSelectionPixelMove = useCanvasStore((s) => s.commitSelectionPixelMove);
   const clearSelection = useCanvasStore((s) => s.clearSelection);
   const fillSelection = useCanvasStore((s) => s.fillSelection);
@@ -673,6 +677,22 @@ export const InfiniteCanvas: React.FC = () => {
     },
     [addImage]
   );
+
+  // Debounced auto-thumbnail generation for Studio Folders view
+  const thumbTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (thumbTimerRef.current) clearTimeout(thumbTimerRef.current);
+    thumbTimerRef.current = setTimeout(() => {
+      const thumb = generateBoardThumbnail(staticCanvasRef.current, items, viewport);
+      if (thumb) {
+        setBoardThumbnail(thumb);
+      }
+    }, 2000);
+
+    return () => {
+      if (thumbTimerRef.current) clearTimeout(thumbTimerRef.current);
+    };
+  }, [strokes.length, items, viewport, setBoardThumbnail]);
 
   // Spacebar pan + Delete selected item + Ctrl+A + Ctrl+V paste image
   useEffect(() => {
@@ -1976,8 +1996,28 @@ export const InfiniteCanvas: React.FC = () => {
     setIsDraggingOver(false);
     const world = screenToWorld(e.clientX, e.clientY);
 
+    // 0. Native .sparkie Project file dropped
+    const droppedFiles = Array.from(e.dataTransfer.files);
+    const sparkieFile = droppedFiles.find(
+      (f) =>
+        f.name.toLowerCase().endsWith('.sparkie') ||
+        (f.name.toLowerCase().endsWith('.json') && f.type === 'application/json')
+    );
+    if (sparkieFile) {
+      void (async () => {
+        try {
+          const text = await sparkieFile.text();
+          const project = parseSparkieProject(text);
+          await importSparkieProject(project, sparkieFile.name);
+        } catch (err: any) {
+          showToast(err?.message || 'Could not load .sparkie project');
+        }
+      })();
+      return;
+    }
+
     // 1. Local image files dragged from Windows Explorer
-    const files = Array.from(e.dataTransfer.files).filter((f) => f.type.startsWith('image/'));
+    const files = droppedFiles.filter((f) => f.type.startsWith('image/'));
     if (files.length > 0) {
       files.forEach((file, idx) => {
         placeImageFile(file, world.x + idx * 32, world.y + idx * 32);
