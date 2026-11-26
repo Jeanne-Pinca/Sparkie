@@ -187,7 +187,6 @@ export const InfiniteCanvas: React.FC = () => {
   const isZoomingRef = useRef(false);
   const zoomBaseViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const zoomDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const zoomThrottleRef = useRef<number>(0);
   const panOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const activeStrokeRef = useRef<StrokeItem | null>(null);
   const isStrokeErasingRef = useRef(false);
@@ -352,7 +351,7 @@ export const InfiniteCanvas: React.FC = () => {
   // - On layer opacity/visibility change: zero stroke redraws, just re-composites cached layer bitmaps!
   // - On zoom/pan-end/undo/resize: cleanly rebuilds the pixel caches at crisp resolution.
   const redrawStatic = useCallback(() => {
-    if (isPanningRef.current) return;
+    if (isPanningRef.current || isZoomingRef.current) return;
 
     const canvas = staticCanvasRef.current;
     const sized = syncCanvasSize(canvas);
@@ -854,20 +853,13 @@ export const InfiniteCanvas: React.FC = () => {
 
       setViewport(nextVp);
 
-      const now = performance.now();
-      // Throttle background crisp re-resolution every 85ms so the scale factor stays close to 1.0.
-      // This completely prevents the canvas from shrinking into a small box and cutting off borders!
-      if (now - zoomThrottleRef.current > 85) {
-        zoomThrottleRef.current = now;
-        redrawStaticRef.current();
-      }
-
+      // Debounce crisp static rasterization until zooming pauses (pure 144fps GPU transform during wheeling)
       if (zoomDebounceRef.current) clearTimeout(zoomDebounceRef.current);
       zoomDebounceRef.current = setTimeout(() => {
         isZoomingRef.current = false;
         zoomDebounceRef.current = null;
         redrawStaticRef.current();
-      }, 70);
+      }, 110);
     },
     [setViewport]
   );

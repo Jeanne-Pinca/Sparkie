@@ -726,10 +726,8 @@ export function renderStroke(
     if (src instanceof HTMLImageElement && (!src.complete || src.naturalWidth === 0)) return;
     ctx.save();
     ctx.globalAlpha = opacity;
-    // Subpixel bleed in world coordinates to eliminate border antialiasing & seam gaps on zoom
-    const curTransform = ctx.getTransform();
-    const scale = Math.max(0.1, curTransform.a || 1);
-    const bleed = 0.75 / scale;
+    // Subpixel bleed to eliminate border antialiasing & seam gaps on zoom (zero DOMMatrix allocation)
+    const bleed = 0.65;
     ctx.drawImage(
       src,
       stamp.x - bleed,
