@@ -187,6 +187,7 @@ export const InfiniteCanvas: React.FC = () => {
   const isZoomingRef = useRef(false);
   const zoomBaseViewportRef = useRef<{ x: number; y: number; zoom: number } | null>(null);
   const zoomDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const zoomThrottleRef = useRef<number>(0);
   const panOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const activeStrokeRef = useRef<StrokeItem | null>(null);
   const isStrokeErasingRef = useRef(false);
@@ -330,6 +331,8 @@ export const InfiniteCanvas: React.FC = () => {
             }
           }
         }
+        // Atomic double-buffer swap: reset GPU transform at the exact microtask new content is blitted!
+        domCanvas.style.transform = '';
       }
 
       if (!row.effectiveVisible || row.effectiveOpacity <= 0) continue;
@@ -349,7 +352,7 @@ export const InfiniteCanvas: React.FC = () => {
   // - On layer opacity/visibility change: zero stroke redraws, just re-composites cached layer bitmaps!
   // - On zoom/pan-end/undo/resize: cleanly rebuilds the pixel caches at crisp resolution.
   const redrawStatic = useCallback(() => {
-    if (isPanningRef.current || isZoomingRef.current) return;
+    if (isPanningRef.current) return;
 
     const canvas = staticCanvasRef.current;
     const sized = syncCanvasSize(canvas);
@@ -357,12 +360,7 @@ export const InfiniteCanvas: React.FC = () => {
     syncCanvasSize(backStaticCanvasRef.current);
     syncCanvasSize(liveCanvasRef.current);
 
-    // Reset any temporary GPU pan/zoom transform on all layer canvases
-    canvas.style.transform = '';
-    if (backStaticCanvasRef.current) backStaticCanvasRef.current.style.transform = '';
-    for (const domC of layerDomRefs.current.values()) {
-      domC.style.transform = '';
-    }
+    // Keep active GPU transforms in place until compositeVisibleLayers blits the new bitmaps atomically!
     panOffsetRef.current = { dx: 0, dy: 0 };
     zoomBaseViewportRef.current = { x: viewport.x, y: viewport.y, zoom: viewport.zoom };
 
@@ -856,12 +854,20 @@ export const InfiniteCanvas: React.FC = () => {
 
       setViewport(nextVp);
 
+      const now = performance.now();
+      // Throttle background crisp re-resolution every 85ms so the scale factor stays close to 1.0.
+      // This completely prevents the canvas from shrinking into a small box and cutting off borders!
+      if (now - zoomThrottleRef.current > 85) {
+        zoomThrottleRef.current = now;
+        redrawStaticRef.current();
+      }
+
       if (zoomDebounceRef.current) clearTimeout(zoomDebounceRef.current);
       zoomDebounceRef.current = setTimeout(() => {
         isZoomingRef.current = false;
         zoomDebounceRef.current = null;
         redrawStaticRef.current();
-      }, 240);
+      }, 70);
     },
     [setViewport]
   );
@@ -1720,7 +1726,7 @@ export const InfiniteCanvas: React.FC = () => {
       if (liq.moved && liq.dirtyMaxX >= liq.dirtyMinX && liq.dirtyMaxY >= liq.dirtyMinY) {
         const { dpr } = canvasRectRef.current;
         const { width, height, outImgData } = liq.session;
-        const pad = 2;
+        const pad = 4;
         const rx = Math.max(0, liq.dirtyMinX - pad);
         const ry = Math.max(0, liq.dirtyMinY - pad);
         const rw = Math.min(width - rx, liq.dirtyMaxX - rx + 1 + pad * 2);
@@ -1757,14 +1763,26 @@ export const InfiniteCanvas: React.FC = () => {
           const ww = rw / dpr / viewport.zoom;
           const wh = rh / dpr / viewport.zoom;
 
+          // Inset cutRect by 1.5 screen pixels inside crop so the crop's border
+          // overlaps seamlessly with the untouched layer pixels, eliminating any white cut seams!
+          const inset = 1.5;
+          const cx = Math.max(0, rx + inset);
+          const cy = Math.max(0, ry + inset);
+          const cw = Math.max(1, rw - inset * 2);
+          const ch = Math.max(1, rh - inset * 2);
+          const cwx = (cx / dpr - viewport.x) / viewport.zoom;
+          const cwy = (cy / dpr - viewport.y) / viewport.zoom;
+          const cww = cw / dpr / viewport.zoom;
+          const cwh = ch / dpr / viewport.zoom;
+
           const cutRect: SelectionRegion = [
             [
               [
-                [wx, wy],
-                [wx + ww, wy],
-                [wx + ww, wy + wh],
-                [wx, wy + wh],
-                [wx, wy],
+                [cwx, cwy],
+                [cwx + cww, cwy],
+                [cwx + cww, cwy + cwh],
+                [cwx, cwy + cwh],
+                [cwx, cwy],
               ],
             ],
           ];

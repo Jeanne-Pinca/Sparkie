@@ -158,6 +158,19 @@ function bakeWeaveIntoTip(tCtx: CanvasRenderingContext2D, size: number, textureS
   tCtx.restore();
 }
 
+/** Soft radial feather mask at tip boundary so tip stamps NEVER have square clipping edges or seam lines */
+function featherTipEdges(tCtx: CanvasRenderingContext2D, size: number): void {
+  const half = size / 2;
+  tCtx.save();
+  tCtx.globalCompositeOperation = 'destination-in';
+  const edgeGrad = tCtx.createRadialGradient(half, half, half * 0.72, half, half, half * 0.98);
+  edgeGrad.addColorStop(0, 'rgba(0,0,0,1)');
+  edgeGrad.addColorStop(1, 'rgba(0,0,0,0)');
+  tCtx.fillStyle = edgeGrad;
+  tCtx.fillRect(0, 0, size, size);
+  tCtx.restore();
+}
+
 /** Deterministic tiny hash for soft-pencil grain */
 function grainNoise(seed: number): number {
   const x = Math.sin(seed * 12.9898) * 43758.5453;
@@ -317,6 +330,7 @@ function getOilBrushTip(color: string, textureStrength = 0.4): HTMLCanvasElement
 
     // Bake crisp woven canvas texture directly into cached tip (0ms per dab!)
     bakeWeaveIntoTip(tCtx, size, tBucket);
+    featherTipEdges(tCtx, size);
   }
 
   oilTipCache.set(key, tip);
@@ -375,6 +389,7 @@ function getDenseSketchTip(color: string, hardness: number, textureStrength = 0.
     }
 
     bakeWeaveIntoTip(tCtx, size, tBucket * 0.85);
+    featherTipEdges(tCtx, size);
   }
 
   denseSketchTipCache.set(key, tip);
@@ -711,7 +726,17 @@ export function renderStroke(
     if (src instanceof HTMLImageElement && (!src.complete || src.naturalWidth === 0)) return;
     ctx.save();
     ctx.globalAlpha = opacity;
-    ctx.drawImage(src, stamp.x, stamp.y, stamp.width, stamp.height);
+    // Subpixel bleed in world coordinates to eliminate border antialiasing & seam gaps on zoom
+    const curTransform = ctx.getTransform();
+    const scale = Math.max(0.1, curTransform.a || 1);
+    const bleed = 0.75 / scale;
+    ctx.drawImage(
+      src,
+      stamp.x - bleed,
+      stamp.y - bleed,
+      stamp.width + bleed * 2,
+      stamp.height + bleed * 2
+    );
     ctx.restore();
     return;
   }
