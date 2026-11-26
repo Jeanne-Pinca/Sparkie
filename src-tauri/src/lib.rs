@@ -485,75 +485,33 @@ const CHROME_DESKTOP_UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 #[tauri::command]
-async fn sync_in_app_browser(
-    app: tauri::AppHandle,
-    url: Option<String>,
-    x: f64,
-    y: f64,
-    width: f64,
-    height: f64,
-    visible: bool,
-) -> Result<(), String> {
-    use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl, WebviewWindowBuilder};
-
-    let main_window = app.get_webview_window("main").ok_or("Main window not found")?;
-
-    if let Some(browser_win) = app.get_webview_window("sparkie-ref-browser") {
-        if visible {
-            let _ = browser_win.set_position(LogicalPosition::new(x, y));
-            let _ = browser_win.set_size(LogicalSize::new(width.max(100.0), height.max(100.0)));
-            let _ = browser_win.show();
-            if let Some(u) = url {
-                if let Ok(parsed) = u.parse::<tauri::Url>() {
-                    let _ = browser_win.navigate(parsed);
-                }
-            }
-        } else {
-            let _ = browser_win.hide();
-        }
-    } else if visible {
-        let target_url = url.unwrap_or_else(|| "https://www.pinterest.com".to_string());
-        let parsed = target_url.parse::<tauri::Url>().map_err(|e| e.to_string())?;
-
-        let win = WebviewWindowBuilder::new(
-            &app,
-            "sparkie-ref-browser",
-            WebviewUrl::External(parsed),
-        )
-        .title("Sparkie Reference")
-        .user_agent(CHROME_DESKTOP_UA)
-        .decorations(false)
-        .skip_taskbar(true)
-        .parent(&main_window)
-        .map_err(|e| e.to_string())?
-        .position(x, y)
-        .inner_size(width.max(100.0), height.max(100.0))
-        .build()
-        .map_err(|e| e.to_string())?;
-
-        let _ = win.show();
-    }
-
-    Ok(())
-}
-
-#[tauri::command]
-async fn navigate_in_app_browser(app: tauri::AppHandle, url: String) -> Result<(), String> {
-    use tauri::Manager;
-    if let Some(browser_win) = app.get_webview_window("sparkie-ref-browser") {
-        let parsed = url.parse::<tauri::Url>().map_err(|e| e.to_string())?;
-        browser_win.navigate(parsed).map_err(|e| e.to_string())?;
-        let _ = browser_win.show();
-    }
-    Ok(())
-}
-
-#[tauri::command]
 async fn hide_in_app_browser(app: tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
     if let Some(browser_win) = app.get_webview_window("sparkie-ref-browser") {
-        let _ = browser_win.hide();
+        let _ = browser_win.close();
     }
+    Ok(())
+}
+
+#[tauri::command]
+async fn sync_in_app_browser(
+    app: tauri::AppHandle,
+    _url: Option<String>,
+    _x: f64,
+    _y: f64,
+    _width: f64,
+    _height: f64,
+    _visible: bool,
+) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(browser_win) = app.get_webview_window("sparkie-ref-browser") {
+        let _ = browser_win.close();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn navigate_in_app_browser(_app: tauri::AppHandle, _url: String) -> Result<(), String> {
     Ok(())
 }
 
