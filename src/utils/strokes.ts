@@ -919,15 +919,25 @@ export function renderStroke(
     if (src instanceof HTMLImageElement && (!src.complete || src.naturalWidth === 0)) return;
     ctx.save();
     ctx.globalAlpha = opacity;
-    // Subpixel bleed to eliminate border antialiasing & seam gaps on zoom (zero DOMMatrix allocation)
-    const bleed = 0.65;
-    ctx.drawImage(
-      src,
-      stamp.x - bleed,
-      stamp.y - bleed,
-      stamp.width + bleed * 2,
-      stamp.height + bleed * 2
-    );
+    if (stamp.replaceRect) {
+      // Exact integer device-pixel clear + replace: 0px bleed overlap AND 0px subpixel AA gap at ANY zoom!
+      const m = ctx.getTransform();
+      const px0 = Math.round(m.a * stamp.x + m.e);
+      const py0 = Math.round(m.d * stamp.y + m.f);
+      const px1 = Math.round(m.a * (stamp.x + stamp.width) + m.e);
+      const py1 = Math.round(m.d * (stamp.y + stamp.height) + m.f);
+      const pw = Math.max(1, px1 - px0);
+      const ph = Math.max(1, py1 - py0);
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(px0, py0, pw, ph);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, px0, py0, pw, ph);
+    } else {
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(src, stamp.x, stamp.y, stamp.width, stamp.height);
+    }
     ctx.restore();
     return;
   }

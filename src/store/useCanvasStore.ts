@@ -1437,17 +1437,6 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     get().pushHistory();
     const state = get();
     const stampId = `liq-stamp-${uid()}`;
-    const cutStroke: StrokeItem = {
-      id: `liq-cut-${uid()}`,
-      layerId: state.activeLayerId,
-      brush: 'lassoFill',
-      color: '#000000',
-      size: 1,
-      opacity: 1,
-      points: [],
-      region: cutRegion,
-      isEraser: true,
-    };
     const stampStroke: StrokeItem = {
       id: stampId,
       layerId: state.activeLayerId,
@@ -1458,7 +1447,23 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       points: [],
       stamp,
     };
-    set((s) => ({ strokes: [...s.strokes, cutStroke, stampStroke] }));
+    if (stamp.replaceRect) {
+      // Atomic integer-pixel clear + replace in a single stroke (zero zoom seams!)
+      set((s) => ({ strokes: [...s.strokes, stampStroke] }));
+    } else {
+      const cutStroke: StrokeItem = {
+        id: `liq-cut-${uid()}`,
+        layerId: state.activeLayerId,
+        brush: 'lassoFill',
+        color: '#000000',
+        size: 1,
+        opacity: 1,
+        points: [],
+        region: cutRegion,
+        isEraser: true,
+      };
+      set((s) => ({ strokes: [...s.strokes, cutStroke, stampStroke] }));
+    }
     scheduleSave(get);
     return stampId;
   },

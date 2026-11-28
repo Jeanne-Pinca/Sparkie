@@ -96,6 +96,8 @@ export interface PixelStampData {
   y: number;
   width: number;
   height: number;
+  /** When true (Liquify), atomically replaces exact integer device pixels with zero zoom seam! */
+  replaceRect?: boolean;
 }
 
 export interface LayerFolder {

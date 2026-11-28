@@ -2548,6 +2548,7 @@ export const InfiniteCanvas: React.FC = () => {
             y: wy,
             width: ww,
             height: wh,
+            replaceRect: true,
           });
 
           // 4) Sync cache meta & layer signature synchronously so redrawStatic does 0ms work on release!
