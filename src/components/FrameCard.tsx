@@ -1,5 +1,5 @@
 import React, { useRef, useState } from 'react';
-import { Download, Frame, Grid3X3, Palette, Trash2 } from 'lucide-react';
+import { Download, Frame, Grid3X3, Layers, Palette, Trash2 } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { renderStroke } from '../utils/strokes';
 import type { FrameGuideType, FrameItem, ImageItem, NoteItem } from '../types/canvas';
@@ -32,10 +32,13 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
   const viewport = useCanvasStore((s) => s.viewport);
   const tool = useCanvasStore((s) => s.tool);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const activeLayerId = useCanvasStore((s) => s.activeLayerId);
+  const layers = useCanvasStore((s) => s.layers);
   const selectItem = useCanvasStore((s) => s.selectItem);
   const toggleSelectItem = useCanvasStore((s) => s.toggleSelectItem);
   const updateItem = useCanvasStore((s) => s.updateItem);
   const deleteItem = useCanvasStore((s) => s.deleteItem);
+  const addLayerToFrame = useCanvasStore((s) => s.addLayerToFrame);
   const pushHistory = useCanvasStore((s) => s.pushHistory);
   const showToast = useCanvasStore((s) => s.showToast);
 
@@ -61,6 +64,8 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
   const isSelected = selectedIds.includes(item.id);
   const isSelectMode = tool === 'select';
   const locked = Boolean(item.locked);
+  const frameLayers = layers.filter((l) => l.frameId === item.id);
+  const isActiveFrameLayer = frameLayers.some((l) => l.id === activeLayerId);
 
   // Header drag (always works in select mode, lets you move the frame like Figma)
   const handleHeaderPointerDown = (e: React.PointerEvent) => {
@@ -335,9 +340,25 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
           >
             {Math.round(item.width)}×{Math.round(item.height)}
           </span>
+          {frameLayers.length > 0 && (
+            <span
+              className="text-[9px] font-bold px-1 rounded"
+              style={{
+                background: isActiveFrameLayer
+                  ? isSelected
+                    ? 'rgba(255,255,255,0.25)'
+                    : 'var(--accent-soft)'
+                  : 'rgba(0,0,0,0.06)',
+                color: isSelected ? '#FFFFFF' : 'var(--accent)',
+              }}
+              title={`${frameLayers.length} clipped sketch layer(s) inside this frame`}
+            >
+              {frameLayers.length}L
+            </span>
+          )}
         </div>
 
-        {/* Quick Frame Actions (Fill, Guide, Export PNG, Delete) */}
+        {/* Quick Frame Actions (+ Layer, Fill, Guide, Export PNG, Delete) */}
         {isSelectMode && (
           <div
             onPointerDown={(e) => e.stopPropagation()}
@@ -350,6 +371,19 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
               color: 'var(--text-main)',
             }}
           >
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                addLayerToFrame(item.id);
+              }}
+              className="h-5 px-1.5 rounded-md flex items-center gap-0.5 text-[9px] font-bold hover:bg-black/5"
+              style={{ color: 'var(--accent)' }}
+              title="Add a clipped sketch layer inside this frame (moves with frame!)"
+            >
+              <Layers size={10} />
+              <span>+Layer</span>
+            </button>
             <button
               type="button"
               onClick={cycleFill}

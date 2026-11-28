@@ -96,6 +96,7 @@ export const LayersPanel: React.FC = () => {
 
   const setSelectedLayerKeys = useCanvasStore((s) => s.setSelectedLayerKeys);
   const addLayer = useCanvasStore((s) => s.addLayer);
+  const addLayerToFrame = useCanvasStore((s) => s.addLayerToFrame);
   const addFolder = useCanvasStore((s) => s.addFolder);
   const deleteLayer = useCanvasStore((s) => s.deleteLayer);
   const deleteFolder = useCanvasStore((s) => s.deleteFolder);
@@ -616,6 +617,34 @@ export const LayersPanel: React.FC = () => {
                   }}
                 >
                   {getRowLabel(row)}
+                </span>
+              )}
+
+              {/* Quick "+ Layer" button on Artboard Frame rows */}
+              {row.kind === 'item' && (row.data as CanvasItem).type === 'frame' && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    addLayerToFrame(row.id);
+                  }}
+                  className="px-1.5 py-0.5 rounded-md text-[9px] font-bold flex items-center gap-0.5 shrink-0 hover:opacity-85"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  title="Add clipped sketch layer inside this Frame"
+                >
+                  <Plus size={9} />
+                  <span>Layer</span>
+                </button>
+              )}
+
+              {/* Clipped Frame indicator badge on Sketch Layers inside a Frame */}
+              {row.kind === 'layer' && (row.data as Layer).frameId && (
+                <span
+                  className="text-[8px] font-bold px-1 py-0.5 rounded shrink-0"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  title="Clipped to Artboard Frame"
+                >
+                  Clip
                 </span>
               )}
 

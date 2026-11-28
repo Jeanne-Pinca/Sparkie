@@ -161,6 +161,8 @@ export interface Layer {
   locked?: boolean;
   parentId?: string | null;
   order?: number;
+  /** Optional Artboard Frame ID: clips this sketch layer to the frame & moves with it */
+  frameId?: string | null;
 }
 
 export interface BaseCanvasItem {

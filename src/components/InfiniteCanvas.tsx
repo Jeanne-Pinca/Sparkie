@@ -61,6 +61,8 @@ export const InfiniteCanvas: React.FC = () => {
   const staticCanvasRef = useRef<HTMLCanvasElement>(null);
   const backStaticCanvasRef = useRef<HTMLCanvasElement>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
+  // Dedicated pure-alpha offscreen mask for live Soft Brush strokes (eliminates 8-bit premultiplied rainbow rings immediately!)
+  const liveSoftMaskRef = useRef<HTMLCanvasElement | null>(null);
   // CSP-style Per-Layer Pixel Cache + O(1) Undo/Redo Bitmap Ring Buffer
   const layerCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const layerDomRefs = useRef<Map<string, HTMLCanvasElement>>(new Map());
@@ -148,6 +150,7 @@ export const InfiniteCanvas: React.FC = () => {
   const clearSelection = useCanvasStore((s) => s.clearSelection);
   const fillSelection = useCanvasStore((s) => s.fillSelection);
   const eraseSelection = useCanvasStore((s) => s.eraseSelection);
+  const clearActiveLayer = useCanvasStore((s) => s.clearActiveLayer);
   const showToast = useCanvasStore((s) => s.showToast);
 
   const [spacePressed, setSpacePressed] = useState(false);
@@ -455,6 +458,17 @@ export const InfiniteCanvas: React.FC = () => {
       strokes.length === meta.strokeCount &&
       (strokes.length === 0 || strokes[strokes.length - 1].id === meta.lastStrokeId);
 
+    const frameMap = new Map<string, { x: number; y: number; width: number; height: number }>();
+    for (const it of items) {
+      if (it.type === 'frame') {
+        frameMap.set(it.id, { x: it.x, y: it.y, width: it.width, height: it.height });
+      }
+    }
+    const getLayerFrame = (layerId: string) => {
+      const l = layers.find((ly) => ly.id === layerId);
+      return l?.frameId ? frameMap.get(l.frameId) ?? null : null;
+    };
+
     if (isSingleAppend) {
       const newest = strokes[strokes.length - 1];
       const targetLayerId = newest.layerId ?? fallbackLayerId;
@@ -463,20 +477,27 @@ export const InfiniteCanvas: React.FC = () => {
       const prevSig = layerSigRef.current.get(targetLayerId) ?? '0:';
       saveUndoSnapshot(targetLayerId, prevSig, lc);
 
+      const clipFrame = getLayerFrame(targetLayerId);
       const lCtx = lc.getContext('2d');
       if (lCtx) {
         lCtx.save();
         lCtx.setTransform(sized.dpr, 0, 0, sized.dpr, 0, 0);
         lCtx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
         lCtx.scale(viewport.zoom, viewport.zoom);
+        if (clipFrame) {
+          lCtx.beginPath();
+          lCtx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
+          lCtx.clip();
+        }
         renderStroke(lCtx, newest, true);
         lCtx.restore();
       }
       const layerStrokes = strokes.filter((st) => (st.layerId ?? fallbackLayerId) === targetLayerId);
-      const nextSig = `${layerStrokes.length}:${newest.id}`;
+      const fTag = clipFrame ? `|F:${clipFrame.x},${clipFrame.y},${clipFrame.width},${clipFrame.height}` : '';
+      const nextSig = `${layerStrokes.length}:${newest.id}${fTag}`;
       layerSigRef.current.set(targetLayerId, nextSig);
       saveUndoSnapshot(targetLayerId, nextSig, lc);
-    } else if (!isNoStrokeChange) {
+    } else if (!isNoStrokeChange || frameMap.size > 0) {
       if (!isSameGeometry) {
         layerSigRef.current.clear();
         layerUndoCacheRef.current.clear();
@@ -484,9 +505,11 @@ export const InfiniteCanvas: React.FC = () => {
 
       for (const layer of layers) {
         const layerStrokes = strokes.filter((st) => (st.layerId ?? fallbackLayerId) === layer.id);
-        const sig = `${layerStrokes.length}:${layerStrokes.length > 0 ? layerStrokes[layerStrokes.length - 1].id : ''}`;
+        const clipFrame = layer.frameId ? frameMap.get(layer.frameId) ?? null : null;
+        const fTag = clipFrame ? `|F:${clipFrame.x},${clipFrame.y},${clipFrame.width},${clipFrame.height}` : '';
+        const sig = `${layerStrokes.length}:${layerStrokes.length > 0 ? layerStrokes[layerStrokes.length - 1].id : ''}${fTag}`;
 
-        // Skip layers that didn't change on Undo/Redo!
+        // Skip layers that didn't change on Undo/Redo or unrelated Frame edits!
         if (isSameGeometry && layerSigRef.current.get(layer.id) === sig) {
           continue;
         }
@@ -512,6 +535,11 @@ export const InfiniteCanvas: React.FC = () => {
           lCtx.save();
           lCtx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
           lCtx.scale(viewport.zoom, viewport.zoom);
+          if (clipFrame) {
+            lCtx.beginPath();
+            lCtx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
+            lCtx.clip();
+          }
           for (const stroke of layerStrokes) {
             renderStroke(lCtx, stroke, true, () => {
               cacheMetaRef.current.strokeCount = -1;
@@ -544,7 +572,7 @@ export const InfiniteCanvas: React.FC = () => {
         lCtx.clearRect(0, 0, live.width, live.height);
       }
     }
-  }, [strokes, layers, viewport, syncCanvasSize, compositeVisibleLayers]);
+  }, [strokes, layers, items, viewport, syncCanvasSize, compositeVisibleLayers]);
 
   // Keep canvas crisp whenever workspace docks resize or Tab toggles Zen Mode
   // Always keep a ref to the latest redrawStatic (with latest viewport) for debounced GPU zoom settle
@@ -561,15 +589,25 @@ export const InfiniteCanvas: React.FC = () => {
     return () => ro.disconnect();
   }, [redrawStatic]);
 
-  // Clear live canvas
+  // Clear live canvas (and soft brush pure-alpha mask)
   const clearLiveCanvas = useCallback(() => {
     const canvas = liveCanvasRef.current;
-    if (!canvas) return;
-    canvas.style.transform = '';
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    if (canvas) {
+      canvas.style.transform = '';
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+    }
+    const mask = liveSoftMaskRef.current;
+    if (mask) {
+      const mCtx = mask.getContext('2d');
+      if (mCtx) {
+        mCtx.setTransform(1, 0, 0, 1, 0, 0);
+        mCtx.clearRect(0, 0, mask.width, mask.height);
+      }
+    }
   }, []);
 
   // Flattens an active floating Ctrl+Drag selection onto its layer (1 single Undoable step!)
@@ -779,8 +817,13 @@ export const InfiniteCanvas: React.FC = () => {
           return;
         }
         if (st.selectedIds.length > 0) {
+          e.preventDefault();
           deleteSelected();
+          return;
         }
+        // CSP-style Backspace/Delete with nothing selected clears the active sketch layer (Ctrl+Z undoable!)
+        e.preventDefault();
+        clearActiveLayer();
       }
 
       if (e.key === 'Enter' && !inInput && floatingSelectionRef.current) {
@@ -1525,7 +1568,8 @@ export const InfiniteCanvas: React.FC = () => {
     if (showBrushCircle) moveBrushCursor(e.clientX, e.clientY);
 
     if (panRef.current) {
-      const dx = e.clientX - panRef.current.startX;
+      // Invert horizontal pan delta when the canvas is mirrored (F) so grabbing follows your hand 1:1!
+      const dx = (canvasFlippedX ? -1 : 1) * (e.clientX - panRef.current.startX);
       const dy = e.clientY - panRef.current.startY;
       panOffsetRef.current = { dx, dy };
       // Shift all layer canvases on the GPU with zero CPU redraw during pan!
@@ -1823,11 +1867,73 @@ export const InfiniteCanvas: React.FC = () => {
         return;
       }
 
-      // O(1) instant incremental drawing for Ballpoint, Pencil, Dense Sketch, Soft & Impasto Oil!
+      // Resolve optional Artboard Frame clip if the active sketch layer lives inside a Frame
+      const activeLayerObj = layers.find((l) => l.id === (stroke.layerId ?? activeLayerId));
+      const clipFrame = activeLayerObj?.frameId
+        ? items.find((it) => it.id === activeLayerObj.frameId && it.type === 'frame')
+        : null;
+
+      // Soft Brush (Airbrush): accumulate pure-black alpha mask on offscreen scratch canvas,
+      // then tint ONCE with exact #RRGGBB onto liveCanvas so rainbow rings NEVER appear even live!
+      if (stroke.brush === 'soft' && !stroke.isEraser) {
+        const live = liveCanvasRef.current;
+        if (live && live.width > 0 && live.height > 0) {
+          let mask = liveSoftMaskRef.current;
+          if (!mask) {
+            mask = document.createElement('canvas');
+            liveSoftMaskRef.current = mask;
+          }
+          if (mask.width !== live.width || mask.height !== live.height) {
+            mask.width = live.width;
+            mask.height = live.height;
+          }
+          const mCtx = mask.getContext('2d');
+          const lCtx = live.getContext('2d');
+          if (mCtx && lCtx) {
+            const { dpr, offsetX, offsetY } = canvasRectRef.current;
+            mCtx.save();
+            mCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            mCtx.translate(viewport.x + offsetX, viewport.y + offsetY);
+            mCtx.scale(viewport.zoom, viewport.zoom);
+            if (clipFrame) {
+              mCtx.beginPath();
+              mCtx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
+              mCtx.clip();
+            }
+            if (stroke.clipRegion && stroke.clipRegion.length > 0) {
+              traceSelectionPath(mCtx, stroke.clipRegion);
+              mCtx.clip('evenodd');
+            }
+            const op = stroke.opacity ?? 1;
+            const den = stroke.density ?? 1;
+            const hard = stroke.hardness ?? 0.4;
+            for (let i = Math.max(1, startIndex); i < pts.length; i++) {
+              if (i >= 2) {
+                drawSoftBrushSegment(mCtx, '#000000', stroke.size, op, hard, stroke.isPen, pts[i - 2], pts[i - 1], pts[i], den);
+              } else {
+                drawSoftBrushSegment(mCtx, '#000000', stroke.size, op, hard, stroke.isPen, pts[i - 1], pts[i], undefined, den);
+              }
+            }
+            mCtx.restore();
+
+            // Copy pure alpha mask to liveCanvas and apply a single pure-RGB tint pass!
+            lCtx.save();
+            lCtx.setTransform(1, 0, 0, 1, 0, 0);
+            lCtx.clearRect(0, 0, live.width, live.height);
+            lCtx.drawImage(mask, 0, 0);
+            lCtx.globalCompositeOperation = 'source-in';
+            lCtx.fillStyle = stroke.color;
+            lCtx.fillRect(0, 0, live.width, live.height);
+            lCtx.restore();
+          }
+        }
+        return;
+      }
+
+      // O(1) instant incremental drawing for Ballpoint, Pencil, Dense Sketch & Impasto Oil!
       if (
         stroke.brush === 'pencil' ||
         stroke.brush === 'fountain' ||
-        stroke.brush === 'soft' ||
         stroke.brush === 'oil' ||
         stroke.brush === 'denseSketch'
       ) {
@@ -1839,6 +1945,11 @@ export const InfiniteCanvas: React.FC = () => {
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
           ctx.translate(viewport.x + offsetX, viewport.y + offsetY);
           ctx.scale(viewport.zoom, viewport.zoom);
+          if (clipFrame) {
+            ctx.beginPath();
+            ctx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
+            ctx.clip();
+          }
           if (stroke.clipRegion && stroke.clipRegion.length > 0) {
             traceSelectionPath(ctx, stroke.clipRegion);
             ctx.clip('evenodd');

@@ -288,6 +288,8 @@ interface CanvasState {
   toggleLayersPanel: () => void;
   setSelectedLayerKeys: (keys: string[]) => void;
   addLayer: () => void;
+  addLayerToFrame: (frameId: string) => void;
+  clearActiveLayer: () => void;
   deleteLayer: (id: string) => void;
   setActiveLayer: (id: string) => void;
   toggleLayerVisibility: (id: string) => void;
@@ -1939,9 +1941,40 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   updateItem: (id, patch) => {
-    set((s) => ({
-      items: s.items.map((item) => (item.id === id ? ({ ...item, ...patch } as CanvasItem) : item)),
-    }));
+    set((s) => {
+      const target = s.items.find((it) => it.id === id);
+      const dx =
+        target && target.type === 'frame' && typeof patch.x === 'number' ? patch.x - target.x : 0;
+      const dy =
+        target && target.type === 'frame' && typeof patch.y === 'number' ? patch.y - target.y : 0;
+
+      const nextItems = s.items.map((item) =>
+        item.id === id ? ({ ...item, ...patch } as CanvasItem) : item
+      );
+
+      if (dx === 0 && dy === 0) {
+        return { items: nextItems };
+      }
+
+      // Move all strokes belonging to sketch layers inside this Frame along with the Frame!
+      const frameLayerIds = new Set(
+        s.layers.filter((l) => l.frameId === id).map((l) => l.id)
+      );
+      if (frameLayerIds.size === 0) {
+        return { items: nextItems };
+      }
+
+      const nextStrokes = s.strokes.map((st) => {
+        if (!frameLayerIds.has(st.layerId ?? 'layer-1')) return st;
+        return {
+          ...st,
+          points: st.points.map(([px, py, pr]) => [px + dx, py + dy, pr] as [number, number, number]),
+          stamp: st.stamp ? { ...st.stamp, x: st.stamp.x + dx, y: st.stamp.y + dy } : undefined,
+        };
+      });
+
+      return { items: nextItems, strokes: nextStrokes };
+    });
     scheduleSave(get);
   },
 
@@ -2100,6 +2133,57 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       selectedLayerKeys: [nodeKey('layer', newLayer.id)],
     }));
     scheduleSave(get);
+  },
+
+  addLayerToFrame: (frameId) => {
+    const state = get();
+    const frame = state.items.find((it) => it.id === frameId && it.type === 'frame');
+    if (!frame || frame.type !== 'frame') return;
+    state.pushHistory();
+    const existingCount = state.layers.filter((l) => l.frameId === frameId).length;
+    const parentId = frame.parentId ?? null;
+    const order = getNextOrderInParent(state.layers, state.folders, state.items, parentId);
+    const maxZ = Math.max(
+      frame.zIndex ?? 0,
+      ...state.items.map((i) => i.zIndex),
+      ...state.layers.map((l) => l.zIndex)
+    );
+    const newLayer: Layer = {
+      id: `layer-${uid()}`,
+      name: `${frame.title} • Layer ${existingCount + 1}`,
+      visible: true,
+      opacity: 1,
+      zIndex: maxZ + 1,
+      parentId,
+      order,
+      frameId,
+    };
+    set((s) => ({
+      layers: [...s.layers, newLayer],
+      activeLayerId: newLayer.id,
+      selectedLayerKeys: [nodeKey('layer', newLayer.id)],
+    }));
+    scheduleSave(get);
+    get().showToast(`Added clipped layer inside "${frame.title}" ✦`);
+  },
+
+  clearActiveLayer: () => {
+    const state = get();
+    const targetId = state.activeLayerId || state.layers[0]?.id || 'layer-1';
+    const layer = state.layers.find((l) => l.id === targetId);
+    if (layer?.locked) {
+      state.showToast('Active layer is locked');
+      return;
+    }
+    const fallbackId = state.layers[0]?.id ?? 'layer-1';
+    const hasStrokes = state.strokes.some((st) => (st.layerId ?? fallbackId) === targetId);
+    if (!hasStrokes) return;
+    state.pushHistory();
+    set((s) => ({
+      strokes: s.strokes.filter((st) => (st.layerId ?? fallbackId) !== targetId),
+    }));
+    scheduleSave(get);
+    state.showToast(`Cleared "${layer?.name ?? 'Active Layer'}" (Ctrl+Z to undo)`);
   },
 
   deleteLayer: (id) => {

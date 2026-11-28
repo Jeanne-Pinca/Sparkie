@@ -133,8 +133,9 @@ const PanelChrome: React.FC<PanelChromeProps> = ({ panel, containerRef }) => {
   const isFloating = panel.dock === 'floating';
   const isLayers = panel.id === 'layers';
   // Clamp floating panels safely inside the visible workspace so no panel can EVER get lost off-screen!
-  const maxFloatX = typeof window !== 'undefined' ? Math.max(8, window.innerWidth - 150) : 900;
-  const maxFloatY = typeof window !== 'undefined' ? Math.max(12, window.innerHeight - 100) : 600;
+  const maxFloatX =
+    typeof window !== 'undefined' ? Math.max(8, window.innerWidth - Math.min(panel.width, 280) - 12) : 900;
+  const maxFloatY = typeof window !== 'undefined' ? Math.max(12, window.innerHeight - 120) : 600;
   const clampedX = Math.max(8, Math.min(maxFloatX, panel.x));
   const clampedY = Math.max(12, Math.min(maxFloatY, panel.y));
 
@@ -143,7 +144,7 @@ const PanelChrome: React.FC<PanelChromeProps> = ({ panel, containerRef }) => {
       onPointerDown={(e) => e.stopPropagation()}
       className={`flex flex-col border overflow-hidden ${
         isFloating
-          ? 'absolute z-40 glass-panel rounded-2xl shadow-2xl'
+          ? 'absolute z-40 glass-panel rounded-2xl shadow-2xl pointer-events-auto'
           : `rounded-2xl shadow-sm ${isLayers && !panel.collapsed ? 'flex-1 min-h-[210px]' : 'shrink-0'}`
       }`}
       style={{
@@ -402,15 +403,16 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ children }) => {
         </aside>
       )}
 
-      {/* FLOATING PANELS (Smooth scale & fade on Tab Focus Mode) */}
+      {/* FLOATING PANELS (Full-bleed absolute overlay so left/top are relative to the workspace, NEVER clipped off-right!) */}
       <div
-        className={`transition-all duration-300 ease-out ${
-          zenMode ? 'opacity-0 scale-95 pointer-events-none' : 'opacity-100 scale-100'
+        className={`absolute inset-0 pointer-events-none z-40 transition-opacity duration-300 ease-out ${
+          zenMode ? 'opacity-0' : 'opacity-100'
         }`}
       >
-        {floatingPanels.map((p) => (
-          <PanelChrome key={p.id} panel={p} containerRef={containerRef} />
-        ))}
+        {!zenMode &&
+          floatingPanels.map((p) => (
+            <PanelChrome key={p.id} panel={p} containerRef={containerRef} />
+          ))}
       </div>
 
       {/* Drag-to-Dock Edge Drop Zone Highlights */}

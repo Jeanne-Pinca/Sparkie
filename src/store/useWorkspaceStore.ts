@@ -324,18 +324,24 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
       let offset = 0;
       (Object.keys(nextPanels) as PanelId[]).forEach((pid) => {
         const p = nextPanels[pid];
-        if (p.dock === 'floating') {
+        if (p.dock === 'floating' || !p.visible) {
           nextPanels[pid] = {
             ...p,
             visible: true,
             collapsed: false,
-            x: 80 + offset * 36,
-            y: 72 + offset * 32,
+            ...(p.dock === 'floating'
+              ? { x: 80 + offset * 36, y: 56 + offset * 32 }
+              : {}),
           };
-          offset += 1;
+          if (p.dock === 'floating') offset += 1;
         }
       });
-      return { panels: nextPanels, zenMode: false };
+      return {
+        panels: nextPanels,
+        zenMode: false,
+        leftDockCollapsed: false,
+        rightDockCollapsed: false,
+      };
     });
     persistState(get());
   },
