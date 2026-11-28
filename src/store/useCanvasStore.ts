@@ -293,7 +293,8 @@ interface CanvasState {
   toggleLayersPanel: () => void;
   setSelectedLayerKeys: (keys: string[]) => void;
   addLayer: () => void;
-  addLayerToFrame: (frameId: string) => void;
+  addLayerToFrame: (frameId: string) => string | null;
+  ensureFrameSketchLayer: (frameId: string) => string | null;
   clearActiveLayer: () => void;
   deleteLayer: (id: string) => void;
   setActiveLayer: (id: string) => void;
@@ -509,8 +510,25 @@ const DEFAULT_LAYERS: Layer[] = [
   },
 ];
 
-function getDefaultItemParent(folders: LayerFolder[]): string | null {
-  return folders.some((f) => f.id === DEFAULT_ITEMS_FOLDER_ID) ? DEFAULT_ITEMS_FOLDER_ID : null;
+function ensureBoardItemsFolder(
+  folders: LayerFolder[],
+  layers: Layer[],
+  items: CanvasItem[]
+): { folders: LayerFolder[]; parentId: string } {
+  if (folders.some((f) => f.id === DEFAULT_ITEMS_FOLDER_ID)) {
+    return { folders, parentId: DEFAULT_ITEMS_FOLDER_ID };
+  }
+  const order = getNextOrderInParent(layers, folders, items, null);
+  const recreated: LayerFolder = {
+    id: DEFAULT_ITEMS_FOLDER_ID,
+    name: 'Board Items',
+    visible: true,
+    opacity: 1,
+    collapsed: false,
+    parentId: null,
+    order,
+  };
+  return { folders: [...folders, recreated], parentId: DEFAULT_ITEMS_FOLDER_ID };
 }
 
 function getNextOrderInParent(
@@ -1720,8 +1738,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   addImage: (src, name, x, y, width, height) => {
     get().pushHistory();
     const s0 = get();
-    const parentId = getDefaultItemParent(s0.folders);
-    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const { folders: nextFolders, parentId } = ensureBoardItemsFolder(s0.folders, s0.layers, s0.items);
+    const order = getNextOrderInParent(s0.layers, nextFolders, s0.items, parentId);
     const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const newItem: ImageItem = {
       id: uid(),
@@ -1740,6 +1758,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       showDetails: false,
     };
     set((s) => ({
+      folders: nextFolders,
       items: [...s.items, newItem],
       selectedIds: [newItem.id],
       selectedLayerKeys: [nodeKey('item', newItem.id)],
@@ -1751,18 +1770,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   addNote: (x, y) => {
     get().pushHistory();
     const s0 = get();
-    const parentId = getDefaultItemParent(s0.folders);
-    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const { folders: nextFolders, parentId } = ensureBoardItemsFolder(s0.folders, s0.layers, s0.items);
+    const order = getNextOrderInParent(s0.layers, nextFolders, s0.items, parentId);
     const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
-    const noteColors = ['#FFE8F0', '#FFF6CC', '#E6F5EC', '#ECE6FA'];
+    const noteColors = ['#FFF0F5', '#FFF9DE', '#ECF9F1', '#F3EEFC'];
     const bgColor = noteColors[s0.items.length % noteColors.length];
     const newItem: NoteItem = {
       id: uid(),
       type: 'note',
       x,
       y,
-      width: 240,
-      height: 170,
+      width: 248,
+      height: 184,
       zIndex: maxZ + 1,
       parentId,
       order,
@@ -1772,6 +1791,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       bgColor,
     };
     set((s) => ({
+      folders: nextFolders,
       items: [...s.items, newItem],
       selectedIds: [newItem.id],
       selectedLayerKeys: [nodeKey('item', newItem.id)],
@@ -1783,8 +1803,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   addText: (x, y) => {
     get().pushHistory();
     const s0 = get();
-    const parentId = getDefaultItemParent(s0.folders);
-    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const { folders: nextFolders, parentId } = ensureBoardItemsFolder(s0.folders, s0.layers, s0.items);
+    const order = getNextOrderInParent(s0.layers, nextFolders, s0.items, parentId);
     const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const newItem: TextItem = {
       id: uid(),
@@ -1803,6 +1823,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       bold: false,
     };
     set((s) => ({
+      folders: nextFolders,
       items: [...s.items, newItem],
       selectedIds: [newItem.id],
       selectedLayerKeys: [nodeKey('item', newItem.id)],
@@ -1814,8 +1835,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   addPalette: (x, y) => {
     get().pushHistory();
     const s0 = get();
-    const parentId = getDefaultItemParent(s0.folders);
-    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const { folders: nextFolders, parentId } = ensureBoardItemsFolder(s0.folders, s0.layers, s0.items);
+    const order = getNextOrderInParent(s0.layers, nextFolders, s0.items, parentId);
     const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const newItem: PaletteItem = {
       id: uid(),
@@ -1836,6 +1857,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       ],
     };
     set((s) => ({
+      folders: nextFolders,
       items: [...s.items, newItem],
       selectedIds: [newItem.id],
       selectedLayerKeys: [nodeKey('item', newItem.id)],
@@ -1891,8 +1913,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   addSwatchCard: (hex, label, x, y) => {
     get().pushHistory();
     const s0 = get();
-    const parentId = getDefaultItemParent(s0.folders);
-    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const { folders: nextFolders, parentId } = ensureBoardItemsFolder(s0.folders, s0.layers, s0.items);
+    const order = getNextOrderInParent(s0.layers, nextFolders, s0.items, parentId);
     const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
     const newItem: SwatchItem = {
       id: uid(),
@@ -1909,6 +1931,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       label: label || hex.toUpperCase(),
     };
     set((s) => ({
+      folders: nextFolders,
       items: [...s.items, newItem],
       selectedIds: [newItem.id],
       selectedLayerKeys: [nodeKey('item', newItem.id)],
@@ -2175,7 +2198,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   addLayerToFrame: (frameId) => {
     const state = get();
     const frame = state.items.find((it) => it.id === frameId && it.type === 'frame');
-    if (!frame || frame.type !== 'frame') return;
+    if (!frame || frame.type !== 'frame') return null;
     state.pushHistory();
     const existingCount = state.layers.filter(
       (l) => l.frameId === frameId || l.parentId === frameId
@@ -2206,6 +2229,29 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }));
     scheduleSave(get);
     get().showToast(`Added sketch layer inside "${frame.title}" ✦`);
+    return newLayer.id;
+  },
+
+  ensureFrameSketchLayer: (frameId) => {
+    const state = get();
+    const frame = state.items.find((it) => it.id === frameId && it.type === 'frame');
+    if (!frame || frame.type !== 'frame') return null;
+    const frameLayers = state.layers
+      .filter((l) => l.frameId === frameId || l.parentId === frameId)
+      .sort((a, b) => (b.order ?? b.zIndex ?? 0) - (a.order ?? a.zIndex ?? 0));
+    if (frameLayers.length > 0) {
+      const topLayer = frameLayers[0];
+      if (state.activeLayerId !== topLayer.id) {
+        set({
+          activeLayerId: topLayer.id,
+          items: state.items.map((it) =>
+            it.id === frameId && it.type === 'frame' ? { ...it, collapsed: false } : it
+          ),
+        });
+      }
+      return topLayer.id;
+    }
+    return get().addLayerToFrame(frameId);
   },
 
   toggleFrameCollapsed: (id) => {

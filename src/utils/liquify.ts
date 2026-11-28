@@ -225,14 +225,29 @@ export function stepLiquifySession(
       const a11 = origPixels[i11 + 3];
 
       if ((a00 | a10 | a01 | a11 | origPixels[dstIdx + 3]) === 0) {
+        out[dstIdx] = 0;
+        out[dstIdx + 1] = 0;
+        out[dstIdx + 2] = 0;
         out[dstIdx + 3] = 0;
         continue;
       }
 
-      const wr = origPixels[i00] * pw00 + origPixels[i10] * pw10 + origPixels[i01] * pw01 + origPixels[i11] * pw11;
-      const wg = origPixels[i00 + 1] * pw00 + origPixels[i10 + 1] * pw10 + origPixels[i01 + 1] * pw01 + origPixels[i11 + 1] * pw11;
-      const wb = origPixels[i00 + 2] * pw00 + origPixels[i10 + 2] * pw10 + origPixels[i01 + 2] * pw01 + origPixels[i11 + 2] * pw11;
+      // CSP-grade premultiplied-alpha bilinear interpolation:
+      // Prevents transparent (0,0,0,0) neighbors from darkening or muddying soft pink/pastel edges!
       const wa = a00 * pw00 + a10 * pw10 + a01 * pw01 + a11 * pw11;
+      let wr = 0;
+      let wg = 0;
+      let wb = 0;
+      if (wa > 0.001) {
+        const aw00 = a00 * pw00;
+        const aw10 = a10 * pw10;
+        const aw01 = a01 * pw01;
+        const aw11 = a11 * pw11;
+        const invWa = 1 / wa;
+        wr = (origPixels[i00] * aw00 + origPixels[i10] * aw10 + origPixels[i01] * aw01 + origPixels[i11] * aw11) * invWa;
+        wg = (origPixels[i00 + 1] * aw00 + origPixels[i10 + 1] * aw10 + origPixels[i01 + 1] * aw01 + origPixels[i11 + 1] * aw11) * invWa;
+        wb = (origPixels[i00 + 2] * aw00 + origPixels[i10 + 2] * aw10 + origPixels[i01 + 2] * aw01 + origPixels[i11 + 2] * aw11) * invWa;
+      }
 
       if (isFullOp) {
         out[dstIdx] = wr;
@@ -240,10 +255,22 @@ export function stepLiquifySession(
         out[dstIdx + 2] = wb;
         out[dstIdx + 3] = wa;
       } else {
-        out[dstIdx] = origPixels[dstIdx] * invOp + wr * op;
-        out[dstIdx + 1] = origPixels[dstIdx + 1] * invOp + wg * op;
-        out[dstIdx + 2] = origPixels[dstIdx + 2] * invOp + wb * op;
-        out[dstIdx + 3] = origPixels[dstIdx + 3] * invOp + wa * op;
+        const origA = origPixels[dstIdx + 3];
+        const outA = origA * invOp + wa * op;
+        if (outA > 0.001) {
+          const wOrig = origA * invOp;
+          const wNew = wa * op;
+          const invOutA = 1 / outA;
+          out[dstIdx] = (origPixels[dstIdx] * wOrig + wr * wNew) * invOutA;
+          out[dstIdx + 1] = (origPixels[dstIdx + 1] * wOrig + wg * wNew) * invOutA;
+          out[dstIdx + 2] = (origPixels[dstIdx + 2] * wOrig + wb * wNew) * invOutA;
+          out[dstIdx + 3] = outA;
+        } else {
+          out[dstIdx] = 0;
+          out[dstIdx + 1] = 0;
+          out[dstIdx + 2] = 0;
+          out[dstIdx + 3] = 0;
+        }
       }
     }
   }

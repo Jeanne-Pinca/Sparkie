@@ -39,6 +39,7 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
   const updateItem = useCanvasStore((s) => s.updateItem);
   const deleteItem = useCanvasStore((s) => s.deleteItem);
   const addLayerToFrame = useCanvasStore((s) => s.addLayerToFrame);
+  const setActiveLayer = useCanvasStore((s) => s.setActiveLayer);
   const pushHistory = useCanvasStore((s) => s.pushHistory);
   const showToast = useCanvasStore((s) => s.showToast);
 
@@ -77,6 +78,15 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
       toggleSelectItem(item.id);
     } else if (!isSelected) {
       selectItem(item.id);
+    }
+
+    // If this Frame already has a sketch layer, automatically make its top sketch layer active!
+    const existingFrameLayers = useCanvasStore
+      .getState()
+      .layers.filter((l) => l.frameId === item.id || l.parentId === item.id)
+      .sort((a, b) => (b.order ?? b.zIndex ?? 0) - (a.order ?? a.zIndex ?? 0));
+    if (existingFrameLayers.length > 0) {
+      setActiveLayer(existingFrameLayers[0].id);
     }
 
     if (!isSelectMode || locked) return;

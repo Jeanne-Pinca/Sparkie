@@ -227,6 +227,7 @@ export const InfiniteCanvas: React.FC = () => {
     flipY: boolean;
   }
   const [transformSession, setTransformSession] = useState<TransformSession | null>(null);
+  const [transformPromptOpen, setTransformPromptOpen] = useState(false);
   const transformSessionRef = useRef<TransformSession | null>(null);
   const transformDragRef = useRef<{
     mode: 'move' | 'rotate' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
@@ -714,6 +715,7 @@ export const InfiniteCanvas: React.FC = () => {
     transformDragRef.current = null;
     transformSessionRef.current = null;
     setTransformSession(null);
+    setTransformPromptOpen(false);
     clearLiveCanvas();
     compositeVisibleLayers();
     if (useCanvasStore.getState().tool === 'transform') {
@@ -727,6 +729,7 @@ export const InfiniteCanvas: React.FC = () => {
     transformDragRef.current = null;
     transformSessionRef.current = null;
     setTransformSession(null);
+    setTransformPromptOpen(false);
 
     const { dpr } = canvasRectRef.current;
     const hw = sess.width / 2;
@@ -923,16 +926,29 @@ export const InfiniteCanvas: React.FC = () => {
     renderTransformLive(sess);
   }, [viewport, renderTransformLive, setTool, showToast]);
 
-  // Auto-start / auto-cancel Transform session when switching to/from 'transform' tool
+  // Auto-start / auto-apply Transform session when switching to/from 'transform' tool (CSP behavior)
   useEffect(() => {
     if (tool === 'transform') {
       if (!transformSessionRef.current) {
         startTransformSession();
       }
     } else if (transformSessionRef.current) {
-      cancelTransformSession();
+      const s = transformSessionRef.current;
+      const isModified =
+        Math.abs(s.cx - s.origCx) > 0.5 ||
+        Math.abs(s.cy - s.origCy) > 0.5 ||
+        Math.abs(s.width - s.origW) > 0.5 ||
+        Math.abs(s.height - s.origH) > 0.5 ||
+        Math.abs(s.rotation) > 0.002 ||
+        s.flipX ||
+        s.flipY;
+      if (isModified) {
+        commitTransformSession();
+      } else {
+        cancelTransformSession();
+      }
     }
-  }, [tool, startTransformSession, cancelTransformSession]);
+  }, [tool, startTransformSession, commitTransformSession, cancelTransformSession]);
 
   // Keep live transform preview aligned if user pans/zooms mid-transform
   useEffect(() => {
@@ -1458,6 +1474,27 @@ export const InfiniteCanvas: React.FC = () => {
   const handlePointerDown = (e: React.PointerEvent) => {
     if (quickBrushMenu) setQuickBrushMenu(null);
 
+    // CSP-style Transform: clicking outside the transform bounding box prompts to Apply / Discard!
+    if (transformSessionRef.current && e.button === 0 && !spacePressed) {
+      e.preventDefault();
+      e.stopPropagation();
+      const s = transformSessionRef.current;
+      const isModified =
+        Math.abs(s.cx - s.origCx) > 0.5 ||
+        Math.abs(s.cy - s.origCy) > 0.5 ||
+        Math.abs(s.width - s.origW) > 0.5 ||
+        Math.abs(s.height - s.origH) > 0.5 ||
+        Math.abs(s.rotation) > 0.002 ||
+        s.flipX ||
+        s.flipY;
+      if (isModified) {
+        setTransformPromptOpen(true);
+      } else {
+        cancelTransformSession();
+      }
+      return;
+    }
+
     // CSP Ctrl + Drag while a lasso selection is active:
     // Cuts ONCE on the first Ctrl+Drag; subsequent drags glide that SAME floating cutout
     // without ever grabbing other scribbles underneath!
@@ -1794,11 +1831,22 @@ export const InfiniteCanvas: React.FC = () => {
     }
 
     if (isBrushTool(tool)) {
-      if (activeLayerRow?.effectiveLocked) {
+      // If the user clicked a Frame and starts drawing, auto-select its top sketch layer (or create one!)
+      const storeNow = useCanvasStore.getState();
+      let strokeLayerId = activeLayerId;
+      if (storeNow.selectedIds.length === 1) {
+        const selItem = storeNow.items.find((it) => it.id === storeNow.selectedIds[0]);
+        if (selItem && selItem.type === 'frame') {
+          const ensured = storeNow.ensureFrameSketchLayer(selItem.id);
+          if (ensured) strokeLayerId = ensured;
+        }
+      }
+
+      if (strokeLayerId === activeLayerId && activeLayerRow?.effectiveLocked) {
         showToast('Active sketch layer is locked');
         return;
       }
-      if (activeLayerRow && !activeLayerRow.effectiveVisible) {
+      if (strokeLayerId === activeLayerId && activeLayerRow && !activeLayerRow.effectiveVisible) {
         showToast('Active sketch layer is hidden');
         return;
       }
@@ -1816,7 +1864,7 @@ export const InfiniteCanvas: React.FC = () => {
       // CSP Wet Color Mixing (Impasto Oil & Dense Sketch):
       // snapshot the active layer's pixels ONCE into RAM for zero-lag wet-color mixing!
       if (usesWetMix) {
-        const lc = layerCacheRef.current.get(activeLayerId);
+        const lc = layerCacheRef.current.get(strokeLayerId);
         const lCtx = lc?.getContext('2d', { willReadFrequently: true });
         if (lc && lCtx && lc.width > 0 && lc.height > 0) {
           const imgData = lCtx.getImageData(0, 0, lc.width, lc.height);
@@ -1861,7 +1909,7 @@ export const InfiniteCanvas: React.FC = () => {
       const stSnap = useCanvasStore.getState();
       activeStrokeRef.current = {
         id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        layerId: activeLayerId,
+        layerId: strokeLayerId,
         brush: tool,
         color: brushColor,
         size: brushSize,
@@ -2478,26 +2526,15 @@ export const InfiniteCanvas: React.FC = () => {
           const ww = rw / dpr / viewport.zoom;
           const wh = rh / dpr / viewport.zoom;
 
-          // Inset cutRect by 1.5 screen pixels inside crop so the crop's border
-          // overlaps seamlessly with the untouched layer pixels, eliminating any white cut seams!
-          const inset = 1.5;
-          const cx = Math.max(0, rx + inset);
-          const cy = Math.max(0, ry + inset);
-          const cw = Math.max(1, rw - inset * 2);
-          const ch = Math.max(1, rh - inset * 2);
-          const cwx = ((cx - offsetX * dpr) / dpr - viewport.x) / viewport.zoom;
-          const cwy = ((cy - offsetY * dpr) / dpr - viewport.y) / viewport.zoom;
-          const cww = cw / dpr / viewport.zoom;
-          const cwh = ch / dpr / viewport.zoom;
-
+          // Exact 1:1 cutRect matching (wx, wy, ww, wh) — zero overlap so Liquify NEVER leaves rectangular box seams!
           const cutRect: SelectionRegion = [
             [
               [
-                [cwx, cwy],
-                [cwx + cww, cwy],
-                [cwx + cww, cwy + cwh],
-                [cwx, cwy + cwh],
-                [cwx, cwy],
+                [wx, wy],
+                [wx + ww, wy],
+                [wx + ww, wy + wh],
+                [wx, wy + wh],
+                [wx, wy],
               ],
             ],
           ];
@@ -3125,6 +3162,62 @@ export const InfiniteCanvas: React.FC = () => {
         >
           ⇄ Canvas Flipped (F)
         </button>
+      )}
+
+      {/* CSP-Style "Apply Transformation?" Confirmation Prompt when clicking outside Transform */}
+      {transformPromptOpen && transformSession && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed inset-0 z-[95] flex items-center justify-center bg-black/25 backdrop-blur-[1px]"
+        >
+          <div
+            className="w-72 rounded-2xl border shadow-2xl p-4 flex flex-col gap-3"
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="flex flex-col gap-1">
+              <h3 className="text-xs font-bold" style={{ color: 'var(--text-main)' }}>
+                Apply transformation?
+              </h3>
+              <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                Confirm your move, scale, or rotation changes to bake them onto the sketch layer.
+              </p>
+            </div>
+            <div className="flex items-center justify-end gap-1.5">
+              <button
+                type="button"
+                onClick={() => setTransformPromptOpen(false)}
+                className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border hover:opacity-80"
+                style={{
+                  background: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                Keep Editing
+              </button>
+              <button
+                type="button"
+                onClick={cancelTransformSession}
+                className="px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border hover:text-red-500"
+                style={{
+                  background: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-main)',
+                }}
+              >
+                Discard
+              </button>
+              <button
+                type="button"
+                onClick={commitTransformSession}
+                className="px-3 py-1.5 rounded-xl text-[11px] font-bold text-white hover:opacity-90"
+                style={{ background: 'var(--accent)' }}
+              >
+                Apply ↵
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Floating CSP Free Transform Action Bar */}
