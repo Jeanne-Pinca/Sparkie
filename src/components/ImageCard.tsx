@@ -57,6 +57,8 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
             : {
                 background: 'transparent',
                 border: 'none',
+                boxShadow: 'none',
+                backdropFilter: 'none',
               }
         }
       >

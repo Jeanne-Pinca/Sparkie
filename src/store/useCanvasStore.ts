@@ -349,7 +349,7 @@ interface CanvasState {
   renameLayer: (id: string, name: string) => void;
   moveLayer: (id: string, dir: 'up' | 'down') => void;
   reorderStackEntry: (
-    kind: 'layer' | 'item',
+    kind: 'folder' | 'layer' | 'item',
     id: string,
     action: 'up' | 'down' | 'top' | 'bottom'
   ) => void;
@@ -2527,9 +2527,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   reorderStackEntry: (kind, id, action) => {
     const state = get();
     const targetParent =
-      kind === 'layer'
-        ? (state.layers.find((l) => l.id === id)?.parentId ?? null)
-        : (state.items.find((i) => i.id === id)?.parentId ?? null);
+      kind === 'folder'
+        ? (state.folders.find((f) => f.id === id)?.parentId ?? null)
+        : kind === 'layer'
+          ? (state.layers.find((l) => l.id === id)?.parentId ?? null)
+          : (state.items.find((i) => i.id === id)?.parentId ?? null);
 
     // Collect all siblings inside the same parent (folder/frame/root), sorted bottom-to-top (lowest order first)
     type Sib = { kind: 'folder' | 'layer' | 'item'; id: string; order: number };

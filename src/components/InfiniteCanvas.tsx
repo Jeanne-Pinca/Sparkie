@@ -29,7 +29,7 @@ import {
 } from '../utils/selection';
 import { sampleSparkiePixel } from '../utils/canvasSampler';
 import { getColorName } from '../utils/colorNames';
-import { buildFlattenedLayerTree } from '../utils/layerTree';
+import { buildFlattenedLayerTree, parseNodeKey } from '../utils/layerTree';
 import {
   createLiquifySession,
   stepLiquifySession,
@@ -1444,33 +1444,41 @@ export const InfiniteCanvas: React.FC = () => {
         setRPressed(true);
       }
 
-      // Figma / Photoshop [ and ] shortcuts to reorder selected board items / stickers in the layer stack!
+      // Figma / Photoshop [ and ] shortcuts to reorder selected board items, folders, or sketch layers!
       if (!inInput && !e.altKey && (e.key === '[' || e.key === ']')) {
         const st = useCanvasStore.getState();
+        const dir =
+          e.key === ']'
+            ? e.shiftKey || e.ctrlKey
+              ? 'top'
+              : 'up'
+            : e.shiftKey || e.ctrlKey
+              ? 'bottom'
+              : 'down';
         if (st.selectedIds.length > 0) {
           e.preventDefault();
-          const dir =
-            e.key === ']'
-              ? e.shiftKey || e.ctrlKey
-                ? 'top'
-                : 'up'
-              : e.shiftKey || e.ctrlKey
-                ? 'bottom'
-                : 'down';
           for (const id of st.selectedIds) {
             st.reorderStackEntry('item', id, dir);
           }
-          showToast(
-            dir === 'top'
-              ? 'Brought to Front (Shift+])'
-              : dir === 'up'
-                ? 'Moved Forward (])'
-                : dir === 'bottom'
-                  ? 'Sent to Back (Shift+[)'
-                  : 'Moved Backward ([)'
-          );
+        } else if (st.selectedLayerKeys.length > 0) {
+          e.preventDefault();
+          for (const k of st.selectedLayerKeys) {
+            const parsed = parseNodeKey(k);
+            if (parsed) st.reorderStackEntry(parsed.kind, parsed.id, dir);
+          }
+        } else {
           return;
         }
+        showToast(
+          dir === 'top'
+            ? 'Brought to Front (Shift+])'
+            : dir === 'up'
+              ? 'Moved Forward (])'
+              : dir === 'bottom'
+                ? 'Sent to Back (Shift+[)'
+                : 'Moved Backward ([)'
+        );
+        return;
       }
 
       if (e.key === 'Escape') {
@@ -2035,24 +2043,18 @@ export const InfiniteCanvas: React.FC = () => {
       e.stopPropagation();
       const existing = cutoutDraftRef.current;
       const hitImg = findTopImageAtWorld(world.x, world.y);
-      const targetImg =
-        hitImg ??
-        (existing
-          ? items.find((it): it is ImageItem => it.id === existing.imageId && it.type === 'image') ?? null
-          : null);
-
-      if (!targetImg) {
-        showToast('Zoom in & click or trace directly on top of a reference image');
-        return;
-      }
 
       if (cutoutMode === 'magicBg') {
-        const [nx, ny] = worldToImageNorm(targetImg, world.x, world.y);
+        if (!hitImg) {
+          showToast('Click directly on the background of an image to remove it');
+          return;
+        }
+        const [nx, ny] = worldToImageNorm(hitImg, world.x, world.y);
         setLoadingMessage('Removing background...');
         void (async () => {
           try {
-            const res = await magicRemoveBgFromImage(targetImg.src, nx, ny, {
-              flippedX: Boolean(targetImg.flippedX),
+            const res = await magicRemoveBgFromImage(hitImg.src, nx, ny, {
+              flippedX: Boolean(hitImg.flippedX),
               tolerance: cutoutTolerance,
               featherPx: cutoutFeather,
               stickerBorder: false,
@@ -2064,12 +2066,12 @@ export const InfiniteCanvas: React.FC = () => {
             const scale = Math.min(1, 320 / Math.max(res.width, res.height));
             const w = Math.max(64, Math.round(res.width * scale));
             const h = Math.max(64, Math.round(res.height * scale));
-            const cleanName = targetImg.name.replace(/\.[^.]+$/, '');
+            const cleanName = hitImg.name.replace(/\.[^.]+$/, '');
             addImage(
               res.dataUrl,
               `${cleanName} Cutout`,
-              targetImg.x + targetImg.width + 24,
-              targetImg.y,
+              hitImg.x + hitImg.width + 24,
+              hitImg.y,
               w,
               h,
               { stickerOutline: cutoutStickerBorder }
@@ -2085,9 +2087,10 @@ export const InfiniteCanvas: React.FC = () => {
       }
 
       if (cutoutMode === 'freehand') {
+        // Allow starting anywhere (even just outside an image!) and auto-lock onto the first image touched!
         cutoutDrawingRef.current = true;
         const next = {
-          imageId: targetImg.id,
+          imageId: hitImg?.id ?? '',
           points: [[world.x, world.y] as [number, number]],
           closed: false,
           hoverPt: null,
@@ -2098,10 +2101,10 @@ export const InfiniteCanvas: React.FC = () => {
         return;
       }
 
-      // Polygon click-to-click mode directly on the canvas!
-      if (!existing || existing.closed || existing.imageId !== targetImg.id) {
+      // Polygon click-to-click mode: allow starting anywhere and auto-lock onto first image touched!
+      if (!existing || existing.closed) {
         const next = {
-          imageId: targetImg.id,
+          imageId: hitImg?.id ?? '',
           points: [[world.x, world.y] as [number, number]],
           closed: false,
           hoverPt: null,
@@ -2113,7 +2116,14 @@ export const InfiniteCanvas: React.FC = () => {
       if (existing.points.length >= 3) {
         const [sx, sy] = existing.points[0];
         if (Math.hypot(world.x - sx, world.y - sy) < 16 / viewport.zoom) {
-          const closedDraft = { ...existing, closed: true, hoverPt: null };
+          const resolvedId = existing.imageId || hitImg?.id || '';
+          if (!resolvedId) {
+            showToast('Your cutout path did not touch any image');
+            cutoutDraftRef.current = null;
+            setCutoutDraft(null);
+            return;
+          }
+          const closedDraft = { ...existing, imageId: resolvedId, closed: true, hoverPt: null };
           cutoutDraftRef.current = closedDraft;
           setCutoutDraft(closedDraft);
           return;
@@ -2121,6 +2131,7 @@ export const InfiniteCanvas: React.FC = () => {
       }
       const next = {
         ...existing,
+        imageId: existing.imageId || hitImg?.id || '',
         points: [...existing.points, [world.x, world.y] as [number, number]],
       };
       cutoutDraftRef.current = next;
@@ -2629,8 +2640,10 @@ export const InfiniteCanvas: React.FC = () => {
         const sx = last ? last[0] + (world.x - last[0]) * smoothAlpha : world.x;
         const sy = last ? last[1] + (world.y - last[1]) * smoothAlpha : world.y;
         if (!last || Math.hypot(sx - last[0], sy - last[1]) >= 2.5 / viewport.zoom) {
+          const touchedId = cur.imageId || findTopImageAtWorld(sx, sy)?.id || '';
           const next = {
             ...cur,
+            imageId: touchedId,
             points: [...cur.points, [sx, sy] as [number, number]],
           };
           cutoutDraftRef.current = next;
@@ -3233,9 +3246,25 @@ export const InfiniteCanvas: React.FC = () => {
       cutoutDrawingRef.current = false;
       const cur = cutoutDraftRef.current;
       if (cur && cur.points.length >= 3) {
-        const closedDraft = { ...cur, closed: true, hoverPt: null };
-        cutoutDraftRef.current = closedDraft;
-        setCutoutDraft(closedDraft);
+        let resolvedId = cur.imageId;
+        if (!resolvedId) {
+          for (const [px, py] of cur.points) {
+            const hit = findTopImageAtWorld(px, py);
+            if (hit) {
+              resolvedId = hit.id;
+              break;
+            }
+          }
+        }
+        if (resolvedId) {
+          const closedDraft = { ...cur, imageId: resolvedId, closed: true, hoverPt: null };
+          cutoutDraftRef.current = closedDraft;
+          setCutoutDraft(closedDraft);
+        } else {
+          cutoutDraftRef.current = null;
+          setCutoutDraft(null);
+          showToast('Trace over any reference image to cut it out');
+        }
       } else {
         cutoutDraftRef.current = null;
         setCutoutDraft(null);
