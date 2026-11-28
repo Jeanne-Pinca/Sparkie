@@ -185,6 +185,10 @@ export const ImageCutoutModal: React.FC<ImageCutoutModalProps> = ({ open, item, 
 
   return createPortal(
     <div
+      onPointerDown={(e) => e.stopPropagation()}
+      onPointerMove={(e) => e.stopPropagation()}
+      onPointerUp={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
       onClick={onClose}
       className="fixed inset-0 z-[120] flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4 select-none"
     >
