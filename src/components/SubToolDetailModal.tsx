@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CircleDot,
   Droplets,
@@ -143,10 +144,10 @@ export const SubToolDetailModal: React.FC<SubToolDetailModalProps> = ({
     </div>
   );
 
-  return (
+  return createPortal(
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-4 select-none"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-4 select-none"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -542,6 +543,7 @@ export const SubToolDetailModal: React.FC<SubToolDetailModalProps> = ({
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

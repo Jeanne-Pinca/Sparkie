@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Check,
   FileDown,
@@ -110,10 +111,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
     setPresetName('');
   };
 
-  return (
+  return createPortal(
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-4"
+      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/35 backdrop-blur-[2px] p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -717,6 +718,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

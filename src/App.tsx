@@ -5,6 +5,7 @@ import { WorkspaceShell } from './components/WorkspaceShell';
 import { FoldersView } from './components/FoldersView';
 import { BrowserView } from './components/BrowserView';
 import { NewTabView } from './components/NewTabView';
+import { UpdateBanner } from './components/UpdateBanner';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { useCanvasStore } from './store/useCanvasStore';
 import { setActivePressureConfig } from './utils/strokes';
@@ -319,6 +320,8 @@ export const App: React.FC = () => {
           {toast}
         </div>
       )}
+      {/* Auto-Updater Banner (checks GitHub Releases in Tauri Desktop app) */}
+      <UpdateBanner />
     </div>
   );
 };
