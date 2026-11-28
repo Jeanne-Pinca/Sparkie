@@ -296,14 +296,17 @@ export const LayersPanel: React.FC = () => {
     }
 
     // Standard single-click selection synced with canvas!
-    setSelectedLayerKeys([key]);
     if (row.kind === 'layer') {
-      setActiveLayer(row.id);
       selectItem(null);
+      setActiveLayer(row.id);
+      setSelectedLayerKeys([key]);
     } else if (row.kind === 'item') {
       selectItem(row.id);
+      setSelectedLayerKeys([key]);
     } else {
+      // Folder (including Board Items): clear canvas item selection FIRST, then keep folder selected!
       selectItem(null);
+      setSelectedLayerKeys([key]);
     }
   };
 
