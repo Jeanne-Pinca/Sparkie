@@ -66,11 +66,14 @@ export type LiquifyMode = 'push' | 'expand' | 'pinch';
 
 export type SymmetryAxis = 'off' | 'vertical' | 'horizontal';
 
+export type CutoutMode = 'freehand' | 'polygon' | 'magicBg';
+
 export type ToolType =
   | 'select'
   | 'hand'
   | 'lasso'
   | 'transform'
+  | 'cutout'
   | 'bucket'
   | 'liquify'
   | 'frame'

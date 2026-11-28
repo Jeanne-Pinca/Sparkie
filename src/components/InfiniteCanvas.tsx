@@ -38,7 +38,8 @@ import {
 import { parseSparkieProject } from '../utils/sparkieFile';
 import { generateBoardThumbnail } from '../utils/thumbnail';
 import { runFloodFill } from '../utils/floodFill';
-import type { BrushType, CanvasItem, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
+import { cutoutImagePolygon, magicRemoveBgFromImage } from '../utils/imageTools';
+import type { BrushType, CanvasItem, ImageItem, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
 
 const BRUSH_TOOLS: BrushType[] = [
   'fountain',
@@ -121,6 +122,10 @@ export const InfiniteCanvas: React.FC = () => {
   const bucketTolerance = useCanvasStore((s) => s.bucketTolerance);
   const bucketReferOtherLayers = useCanvasStore((s) => s.bucketReferOtherLayers);
   const bucketExpand = useCanvasStore((s) => s.bucketExpand);
+  const cutoutMode = useCanvasStore((s) => s.cutoutMode);
+  const cutoutFeather = useCanvasStore((s) => s.cutoutFeather);
+  const cutoutTolerance = useCanvasStore((s) => s.cutoutTolerance);
+  const cutoutStickerBorder = useCanvasStore((s) => s.cutoutStickerBorder);
   const symmetryAxis = useCanvasStore((s) => s.symmetryAxis);
   const symmetryPos = useCanvasStore((s) => s.symmetryPos);
   const canvasFlippedX = useCanvasStore((s) => s.canvasFlippedX);
@@ -138,6 +143,8 @@ export const InfiniteCanvas: React.FC = () => {
   const selectAll = useCanvasStore((s) => s.selectAll);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
   const addImage = useCanvasStore((s) => s.addImage);
+  const updateItem = useCanvasStore((s) => s.updateItem);
+  const setLoadingMessage = useCanvasStore((s) => s.setLoadingMessage);
   const addNote = useCanvasStore((s) => s.addNote);
   const addText = useCanvasStore((s) => s.addText);
   const addPalette = useCanvasStore((s) => s.addPalette);
@@ -243,6 +250,21 @@ export const InfiniteCanvas: React.FC = () => {
   const [transformSession, setTransformSession] = useState<TransformSession | null>(null);
   const [transformPromptOpen, setTransformPromptOpen] = useState(false);
   const transformSessionRef = useRef<TransformSession | null>(null);
+
+  // On-Canvas Dedicated Image Cutout Tool state (world coordinates so full zoom/pan/rotate works!)
+  const [cutoutDraft, setCutoutDraft] = useState<{
+    imageId: string;
+    points: [number, number][];
+    closed: boolean;
+    hoverPt: [number, number] | null;
+  } | null>(null);
+  const cutoutDraftRef = useRef<{
+    imageId: string;
+    points: [number, number][];
+    closed: boolean;
+    hoverPt: [number, number] | null;
+  } | null>(null);
+  const cutoutDrawingRef = useRef(false);
   const transformDragRef = useRef<{
     mode: 'move' | 'rotate' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
     startWorldX: number;
@@ -1003,6 +1025,107 @@ export const InfiniteCanvas: React.FC = () => {
     }
   }, [tool, startTransformSession, commitTransformSession, cancelTransformSession]);
 
+  // Clear cutout draft whenever switching away from the Cutout tool
+  useEffect(() => {
+    if (tool !== 'cutout' && cutoutDraftRef.current) {
+      cutoutDrawingRef.current = false;
+      cutoutDraftRef.current = null;
+      setCutoutDraft(null);
+    }
+  }, [tool]);
+
+  const worldToImageNorm = useCallback((img: ImageItem, wx: number, wy: number): [number, number] => {
+    const cx = img.x + img.width / 2;
+    const cy = img.y + img.height / 2;
+    let dx = wx - cx;
+    let dy = wy - cy;
+    if (img.rotation) {
+      const rad = (-img.rotation * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const rx = dx * cos - dy * sin;
+      const ry = dx * sin + dy * cos;
+      dx = rx;
+      dy = ry;
+    }
+    return [(dx + img.width / 2) / Math.max(1, img.width), (dy + img.height / 2) / Math.max(1, img.height)];
+  }, []);
+
+  const findTopImageAtWorld = useCallback(
+    (wx: number, wy: number): ImageItem | null => {
+      const imgs = items
+        .filter((it): it is ImageItem => it.type === 'image' && it.visible !== false)
+        .sort((a, b) => (b.zIndex ?? 0) - (a.zIndex ?? 0));
+      for (const img of imgs) {
+        const [nx, ny] = worldToImageNorm(img, wx, wy);
+        if (nx >= 0 && nx <= 1 && ny >= 0 && ny <= 1) return img;
+      }
+      return null;
+    },
+    [items, worldToImageNorm]
+  );
+
+  const commitOnCanvasCutout = useCallback(
+    async (replaceOriginal: boolean) => {
+      const draft = cutoutDraftRef.current;
+      if (!draft || draft.points.length < 3) return;
+      const targetImg = useCanvasStore
+        .getState()
+        .items.find((it): it is ImageItem => it.id === draft.imageId && it.type === 'image');
+      if (!targetImg) return;
+
+      const normPts = draft.points.map(([wx, wy]) => worldToImageNorm(targetImg, wx, wy));
+      setLoadingMessage('Extracting scrapbook sticker...');
+      try {
+        const result = await cutoutImagePolygon(targetImg.src, normPts, {
+          flippedX: Boolean(targetImg.flippedX),
+          featherPx: cutoutFeather,
+          stickerBorder: cutoutStickerBorder,
+          smoothCurve: cutoutMode === 'freehand',
+        });
+        if (!result) {
+          showToast('Could not extract cutout from this image');
+          return;
+        }
+        const scale = Math.min(1, 320 / Math.max(result.width, result.height));
+        const w = Math.max(64, Math.round(result.width * scale));
+        const h = Math.max(64, Math.round(result.height * scale));
+        if (replaceOriginal) {
+          updateItem(targetImg.id, { src: result.dataUrl, width: w, height: h, flippedX: false });
+          showToast('Replaced image with smooth cutout ✦');
+        } else {
+          const cleanName = targetImg.name.replace(/\.[^.]+$/, '');
+          addImage(
+            result.dataUrl,
+            `${cleanName} Sticker`,
+            targetImg.x + targetImg.width + 24,
+            targetImg.y,
+            w,
+            h
+          );
+          showToast('Extracted smooth scrapbook sticker ✦');
+        }
+        cutoutDrawingRef.current = false;
+        cutoutDraftRef.current = null;
+        setCutoutDraft(null);
+      } catch {
+        showToast('Could not export cutout');
+      } finally {
+        setLoadingMessage(null);
+      }
+    },
+    [
+      worldToImageNorm,
+      cutoutFeather,
+      cutoutStickerBorder,
+      cutoutMode,
+      addImage,
+      updateItem,
+      setLoadingMessage,
+      showToast,
+    ]
+  );
+
   // Keep live transform preview aligned if user pans/zooms mid-transform
   useEffect(() => {
     if (transformSessionRef.current) {
@@ -1315,11 +1438,24 @@ export const InfiniteCanvas: React.FC = () => {
 
       if (e.key === 'Escape') {
         setQuickBrushMenu(null);
+        if (cutoutDraftRef.current) {
+          e.preventDefault();
+          cutoutDrawingRef.current = false;
+          cutoutDraftRef.current = null;
+          setCutoutDraft(null);
+          return;
+        }
         if (transformSessionRef.current) {
           e.preventDefault();
           cancelTransformSession();
           return;
         }
+      }
+
+      if (e.key === 'Enter' && !inInput && cutoutDraftRef.current?.closed) {
+        e.preventDefault();
+        void commitOnCanvasCutout(false);
+        return;
       }
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 't' && !inInput) {
@@ -1857,6 +1993,103 @@ export const InfiniteCanvas: React.FC = () => {
       return;
     }
 
+    if (tool === 'cutout') {
+      e.preventDefault();
+      e.stopPropagation();
+      const existing = cutoutDraftRef.current;
+      const hitImg = findTopImageAtWorld(world.x, world.y);
+      const targetImg =
+        hitImg ??
+        (existing
+          ? items.find((it): it is ImageItem => it.id === existing.imageId && it.type === 'image') ?? null
+          : null);
+
+      if (!targetImg) {
+        showToast('Zoom in & click or trace directly on top of a reference image');
+        return;
+      }
+
+      if (cutoutMode === 'magicBg') {
+        const [nx, ny] = worldToImageNorm(targetImg, world.x, world.y);
+        setLoadingMessage('Removing background...');
+        void (async () => {
+          try {
+            const res = await magicRemoveBgFromImage(targetImg.src, nx, ny, {
+              flippedX: Boolean(targetImg.flippedX),
+              tolerance: cutoutTolerance,
+              featherPx: cutoutFeather,
+              stickerBorder: cutoutStickerBorder,
+            });
+            if (!res) {
+              showToast('Could not remove background from that spot');
+              return;
+            }
+            const scale = Math.min(1, 320 / Math.max(res.width, res.height));
+            const w = Math.max(64, Math.round(res.width * scale));
+            const h = Math.max(64, Math.round(res.height * scale));
+            const cleanName = targetImg.name.replace(/\.[^.]+$/, '');
+            addImage(
+              res.dataUrl,
+              `${cleanName} Cutout`,
+              targetImg.x + targetImg.width + 24,
+              targetImg.y,
+              w,
+              h
+            );
+            showToast('Removed background & extracted sticker ✦');
+          } catch {
+            showToast('Could not process background removal');
+          } finally {
+            setLoadingMessage(null);
+          }
+        })();
+        return;
+      }
+
+      if (cutoutMode === 'freehand') {
+        cutoutDrawingRef.current = true;
+        const next = {
+          imageId: targetImg.id,
+          points: [[world.x, world.y] as [number, number]],
+          closed: false,
+          hoverPt: null,
+        };
+        cutoutDraftRef.current = next;
+        setCutoutDraft(next);
+        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        return;
+      }
+
+      // Polygon click-to-click mode directly on the canvas!
+      if (!existing || existing.closed || existing.imageId !== targetImg.id) {
+        const next = {
+          imageId: targetImg.id,
+          points: [[world.x, world.y] as [number, number]],
+          closed: false,
+          hoverPt: null,
+        };
+        cutoutDraftRef.current = next;
+        setCutoutDraft(next);
+        return;
+      }
+      if (existing.points.length >= 3) {
+        const [sx, sy] = existing.points[0];
+        if (Math.hypot(world.x - sx, world.y - sy) < 16 / viewport.zoom) {
+          const closedDraft = { ...existing, closed: true, hoverPt: null };
+          cutoutDraftRef.current = closedDraft;
+          setCutoutDraft(closedDraft);
+          return;
+        }
+      }
+      const next = {
+        ...existing,
+        points: [...existing.points, [world.x, world.y] as [number, number]],
+      };
+      cutoutDraftRef.current = next;
+      setCutoutDraft(next);
+      return;
+    }
+
     if (tool === 'bucket') {
       if (activeLayerRow?.effectiveLocked) {
         showToast('Active sketch layer is locked');
@@ -2346,6 +2579,29 @@ export const InfiniteCanvas: React.FC = () => {
         });
       }
       return;
+    }
+
+    if (tool === 'cutout' && cutoutDraftRef.current) {
+      const world = screenToWorld(e.clientX, e.clientY);
+      const cur = cutoutDraftRef.current;
+      if (cutoutMode === 'freehand' && cutoutDrawingRef.current) {
+        const last = cur.points[cur.points.length - 1];
+        if (!last || Math.hypot(world.x - last[0], world.y - last[1]) >= 2.5 / viewport.zoom) {
+          const next = {
+            ...cur,
+            points: [...cur.points, [world.x, world.y] as [number, number]],
+          };
+          cutoutDraftRef.current = next;
+          setCutoutDraft(next);
+        }
+        return;
+      }
+      if (cutoutMode === 'polygon' && !cur.closed) {
+        const next = { ...cur, hoverPt: [world.x, world.y] as [number, number] };
+        cutoutDraftRef.current = next;
+        setCutoutDraft(next);
+        return;
+      }
     }
 
     if (liveLassoRef.current) {
@@ -2931,6 +3187,20 @@ export const InfiniteCanvas: React.FC = () => {
       return;
     }
 
+    if (cutoutDrawingRef.current) {
+      cutoutDrawingRef.current = false;
+      const cur = cutoutDraftRef.current;
+      if (cur && cur.points.length >= 3) {
+        const closedDraft = { ...cur, closed: true, hoverPt: null };
+        cutoutDraftRef.current = closedDraft;
+        setCutoutDraft(closedDraft);
+      } else {
+        cutoutDraftRef.current = null;
+        setCutoutDraft(null);
+      }
+      return;
+    }
+
     if (liveLassoRef.current) {
       const pts = liveLassoRef.current;
       liveLassoRef.current = null;
@@ -3477,6 +3747,72 @@ export const InfiniteCanvas: React.FC = () => {
           }}
         />
 
+        {/* On-Canvas Dedicated Image Cutout High-Contrast Overlay */}
+        {cutoutDraft && cutoutDraft.points.length > 0 && (
+          <svg
+            className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
+            style={{ zIndex: 918 }}
+          >
+            <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.zoom})`}>
+              {cutoutDraft.closed ? (
+                <>
+                  <polygon
+                    points={cutoutDraft.points.map((p) => `${p[0]},${p[1]}`).join(' ')}
+                    fill="rgba(229, 115, 153, 0.16)"
+                    stroke="#FFFFFF"
+                    strokeWidth={3 / viewport.zoom}
+                  />
+                  <polygon
+                    points={cutoutDraft.points.map((p) => `${p[0]},${p[1]}`).join(' ')}
+                    fill="none"
+                    stroke="#FF5C93"
+                    strokeWidth={2 / viewport.zoom}
+                    strokeDasharray={`${6 / viewport.zoom} ${4 / viewport.zoom}`}
+                  />
+                </>
+              ) : (
+                <>
+                  <polyline
+                    points={(
+                      cutoutMode === 'polygon' && cutoutDraft.hoverPt
+                        ? [...cutoutDraft.points, cutoutDraft.hoverPt]
+                        : cutoutDraft.points
+                    )
+                      .map((p) => `${p[0]},${p[1]}`)
+                      .join(' ')}
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeWidth={3 / viewport.zoom}
+                  />
+                  <polyline
+                    points={(
+                      cutoutMode === 'polygon' && cutoutDraft.hoverPt
+                        ? [...cutoutDraft.points, cutoutDraft.hoverPt]
+                        : cutoutDraft.points
+                    )
+                      .map((p) => `${p[0]},${p[1]}`)
+                      .join(' ')}
+                    fill="none"
+                    stroke="#FF5C93"
+                    strokeWidth={2 / viewport.zoom}
+                    strokeDasharray={`${5 / viewport.zoom} ${3 / viewport.zoom}`}
+                  />
+                  {cutoutMode === 'polygon' && (
+                    <circle
+                      cx={cutoutDraft.points[0][0]}
+                      cy={cutoutDraft.points[0][1]}
+                      r={6 / viewport.zoom}
+                      fill={cutoutDraft.points.length >= 3 ? '#2ECC71' : '#FF5C93'}
+                      stroke="#FFFFFF"
+                      strokeWidth={2 / viewport.zoom}
+                    />
+                  )}
+                </>
+              )}
+            </g>
+          </svg>
+        )}
+
         {/* Draggable Symmetry Mirror Ruler Overlay */}
         {symmetryAxis !== 'off' && symmetryPos && (
           <div
@@ -3664,6 +4000,47 @@ export const InfiniteCanvas: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Floating On-Canvas Cutout Confirm Bar (Extract Sticker / Replace / Redraw) */}
+      {cutoutDraft && (cutoutDraft.closed || (cutoutMode === 'polygon' && cutoutDraft.points.length >= 3)) && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-15 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 shadow-xl border"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="text-[11px] font-bold px-1" style={{ color: 'var(--accent)' }}>
+            Cutout Ready
+          </span>
+          <button
+            type="button"
+            onClick={() => void commitOnCanvasCutout(false)}
+            className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white hover:opacity-90"
+            style={{ background: 'var(--accent)' }}
+          >
+            Extract Sticker ✦
+          </button>
+          <button
+            type="button"
+            onClick={() => void commitOnCanvasCutout(true)}
+            className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            Replace Original
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              cutoutDrawingRef.current = false;
+              cutoutDraftRef.current = null;
+              setCutoutDraft(null);
+            }}
+            className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            Redraw
+          </button>
         </div>
       )}
 

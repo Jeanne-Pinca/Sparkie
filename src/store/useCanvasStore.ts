@@ -34,6 +34,7 @@ import type {
   BrushDynamicsConfig,
   BrushType,
   CanvasItem,
+  CutoutMode,
   EraserMode,
   FrameItem,
   FramePreset,
@@ -140,6 +141,10 @@ interface CanvasState {
   bucketTolerance: number;
   bucketReferOtherLayers: boolean;
   bucketExpand: number;
+  cutoutMode: CutoutMode;
+  cutoutFeather: number;
+  cutoutTolerance: number;
+  cutoutStickerBorder: boolean;
   symmetryAxis: SymmetryAxis;
   symmetryPos: { x: number; y: number } | null;
   canvasFlippedX: boolean;
@@ -214,6 +219,10 @@ interface CanvasState {
   setBucketTolerance: (tolerance: number) => void;
   toggleBucketReferOtherLayers: () => void;
   setBucketExpand: (expand: number) => void;
+  setCutoutMode: (mode: CutoutMode) => void;
+  setCutoutFeather: (feather: number) => void;
+  setCutoutTolerance: (tol: number) => void;
+  toggleCutoutStickerBorder: () => void;
   setSymmetryAxis: (axis: SymmetryAxis) => void;
   setSymmetryPos: (pos: { x: number; y: number } | null) => void;
   toggleCanvasFlip: () => void;
@@ -697,6 +706,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   bucketTolerance: 32,
   bucketReferOtherLayers: true,
   bucketExpand: 1,
+  cutoutMode: 'freehand',
+  cutoutFeather: 2,
+  cutoutTolerance: 28,
+  cutoutStickerBorder: false,
   symmetryAxis: 'off',
   symmetryPos: null,
   canvasFlippedX: false,
@@ -1489,6 +1502,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set((s) => ({ bucketReferOtherLayers: !s.bucketReferOtherLayers })),
   setBucketExpand: (bucketExpand) =>
     set({ bucketExpand: Math.min(2, Math.max(0, Math.round(bucketExpand))) }),
+  setCutoutMode: (cutoutMode) => set({ cutoutMode }),
+  setCutoutFeather: (cutoutFeather) =>
+    set({ cutoutFeather: Math.min(8, Math.max(0, Math.round(cutoutFeather * 2) / 2)) }),
+  setCutoutTolerance: (cutoutTolerance) =>
+    set({ cutoutTolerance: Math.min(80, Math.max(4, Math.round(cutoutTolerance))) }),
+  toggleCutoutStickerBorder: () =>
+    set((s) => ({ cutoutStickerBorder: !s.cutoutStickerBorder })),
   setSymmetryAxis: (symmetryAxis) => {
     const s = get();
     if (symmetryAxis === 'off') {

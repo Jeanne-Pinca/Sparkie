@@ -17,6 +17,7 @@ import {
   Pencil,
   Pipette,
   Scaling,
+  Scissors,
   Sparkles,
   StickyNote,
   Type,
@@ -38,6 +39,7 @@ const NAV_TOOLS: ToolDef[] = [
   { id: 'hand', label: 'Pan', icon: <Hand size={14} />, hint: 'Pan Canvas (Space + Drag)' },
   { id: 'lasso', label: 'Lasso', icon: <Lasso size={14} />, hint: 'CSP Lasso Selection (Shift=Add, Ctrl+Drag=Move)' },
   { id: 'transform', label: 'Transform', icon: <Scaling size={14} />, hint: 'Free Transform Layer or Selection (Ctrl+T)' },
+  { id: 'cutout', label: 'Cutout', icon: <Scissors size={14} />, hint: 'On-Canvas Image Cutout & Magic BG Remover (Zoom in & trace any image!)' },
 ];
 
 const DRAW_TOOLS: ToolDef[] = [

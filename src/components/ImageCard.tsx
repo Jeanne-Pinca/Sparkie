@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { FlipHorizontal2, Info, Palette, Scissors } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
-import { ImageCutoutModal } from './ImageCutoutModal';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { extractDominantColors } from '../utils/imageTools';
 import { getColorName } from '../utils/colorNames';
@@ -10,11 +9,11 @@ import type { ImageItem } from '../types/canvas';
 export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
   const selectedIds = useCanvasStore((s) => s.selectedIds);
   const updateItem = useCanvasStore((s) => s.updateItem);
+  const setTool = useCanvasStore((s) => s.setTool);
   const addPaletteWithSwatches = useCanvasStore((s) => s.addPaletteWithSwatches);
   const showToast = useCanvasStore((s) => s.showToast);
   const setLoadingMessage = useCanvasStore((s) => s.setLoadingMessage);
 
-  const [cutoutOpen, setCutoutOpen] = useState(false);
   const [extracting, setExtracting] = useState(false);
 
   const isSelected = selectedIds.includes(item.id);
@@ -101,10 +100,11 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setCutoutOpen(true);
+                    setTool('cutout');
+                    showToast('Cutout Tool ON — zoom in & trace right over the image! ✦');
                   }}
                   className="px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 bg-black/55 text-white backdrop-blur-sm hover:bg-black/75"
-                  title="Scrapbook Lasso Cutter (trace & extract transparent sticker)"
+                  title="On-Canvas Image Cutout & Magic BG Remover"
                 >
                   <Scissors size={11} />
                   <span>Cutout</span>
@@ -153,8 +153,6 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
           )}
         </div>
       </CanvasCard>
-
-      <ImageCutoutModal open={cutoutOpen} item={item} onClose={() => setCutoutOpen(false)} />
     </>
   );
 };

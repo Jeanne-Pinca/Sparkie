@@ -150,7 +150,9 @@ export const ImageCutoutModal: React.FC<ImageCutoutModalProps> = ({ open, item, 
     setBusy(true);
     setLoadingMessage('Extracting scrapbook sticker...');
     try {
-      const result = await cutoutImagePolygon(item.src, points, Boolean(item.flippedX));
+      const result = await cutoutImagePolygon(item.src, points, {
+        flippedX: Boolean(item.flippedX),
+      });
       if (!result) {
         showToast('Could not extract cutout from this image');
         return;

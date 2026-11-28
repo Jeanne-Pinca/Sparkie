@@ -51,6 +51,8 @@ function getToolDisplayName(tool: string): string {
       return 'Lasso Selection';
     case 'transform':
       return 'Free Transform';
+    case 'cutout':
+      return 'Image Cutout';
     case 'bucket':
       return 'Paint Bucket';
     case 'liquify':
@@ -116,6 +118,10 @@ export const ToolPropertyPanel: React.FC = () => {
   const bucketTolerance = useCanvasStore((s) => s.bucketTolerance);
   const bucketReferOtherLayers = useCanvasStore((s) => s.bucketReferOtherLayers);
   const bucketExpand = useCanvasStore((s) => s.bucketExpand);
+  const cutoutMode = useCanvasStore((s) => s.cutoutMode);
+  const cutoutFeather = useCanvasStore((s) => s.cutoutFeather);
+  const cutoutTolerance = useCanvasStore((s) => s.cutoutTolerance);
+  const cutoutStickerBorder = useCanvasStore((s) => s.cutoutStickerBorder);
   const symmetryAxis = useCanvasStore((s) => s.symmetryAxis);
   const selectionRegion = useCanvasStore((s) => s.selectionRegion);
   const savedBrushPresets = useCanvasStore((s) => s.savedBrushPresets);
@@ -152,6 +158,10 @@ export const ToolPropertyPanel: React.FC = () => {
   const setBucketTolerance = useCanvasStore((s) => s.setBucketTolerance);
   const toggleBucketReferOtherLayers = useCanvasStore((s) => s.toggleBucketReferOtherLayers);
   const setBucketExpand = useCanvasStore((s) => s.setBucketExpand);
+  const setCutoutMode = useCanvasStore((s) => s.setCutoutMode);
+  const setCutoutFeather = useCanvasStore((s) => s.setCutoutFeather);
+  const setCutoutTolerance = useCanvasStore((s) => s.setCutoutTolerance);
+  const toggleCutoutStickerBorder = useCanvasStore((s) => s.toggleCutoutStickerBorder);
   const setSymmetryAxis = useCanvasStore((s) => s.setSymmetryAxis);
   const fillSelection = useCanvasStore((s) => s.fillSelection);
   const eraseSelection = useCanvasStore((s) => s.eraseSelection);
@@ -371,6 +381,97 @@ export const ToolPropertyPanel: React.FC = () => {
 
           <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
             Hold <b>Shift</b> to add • <b>Ctrl + Drag</b> to move pixels • <b>Backspace</b> to erase • <b>Ctrl+D</b> to deselect.
+          </p>
+        </div>
+      )}
+
+      {/* Dedicated On-Canvas Image Cutout Controls */}
+      {tool === 'cutout' && (
+        <div className="flex flex-col gap-2">
+          <div
+            className="grid grid-cols-3 gap-1 p-0.5 rounded-xl border"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            {(
+              [
+                { id: 'freehand', label: 'Freehand' },
+                { id: 'polygon', label: 'Polygon' },
+                { id: 'magicBg', label: 'Magic BG' },
+              ] as const
+            ).map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setCutoutMode(m.id)}
+                className="py-1 rounded-lg text-[10px] font-semibold transition-all"
+                style={{
+                  background: cutoutMode === m.id ? 'var(--accent)' : 'transparent',
+                  color: cutoutMode === m.id ? '#FFFFFF' : 'var(--text-muted)',
+                }}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-col gap-0.5">
+            <div className="flex justify-between text-[10px]">
+              <span style={{ color: 'var(--text-muted)' }}>Edge Feather (Softness)</span>
+              <span className="font-mono font-semibold">{cutoutFeather}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={8}
+              step={0.5}
+              value={cutoutFeather}
+              onChange={(e) => setCutoutFeather(Number(e.target.value))}
+              className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+            />
+          </div>
+
+          {cutoutMode === 'magicBg' && (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex justify-between text-[10px]">
+                <span style={{ color: 'var(--text-muted)' }}>BG Tolerance</span>
+                <span className="font-mono font-semibold">{cutoutTolerance}%</span>
+              </div>
+              <input
+                type="range"
+                min={4}
+                max={80}
+                value={cutoutTolerance}
+                onChange={(e) => setCutoutTolerance(Number(e.target.value))}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+              />
+            </div>
+          )}
+
+          <label
+            className="flex items-center justify-between p-2 rounded-xl border cursor-pointer"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div>
+              <div className="text-[10px] font-bold">White Sticker Border</div>
+              <div className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                Cute die-cut scrapbook outline
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={cutoutStickerBorder}
+              onChange={toggleCutoutStickerBorder}
+              className="w-3.5 h-3.5 accent-[var(--accent)]"
+            />
+          </label>
+
+          <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            {cutoutMode === 'freehand' &&
+              'Zoom in on any image and trace right over it with pen or mouse! Release to extract.'}
+            {cutoutMode === 'polygon' &&
+              'Click corner by corner over any image • Click the green start dot or double-click to close.'}
+            {cutoutMode === 'magicBg' &&
+              'Click directly on a solid background (like black or white) in any image to remove it cleanly!'}
           </p>
         </div>
       )}
@@ -1145,7 +1246,8 @@ export const ToolPropertyPanel: React.FC = () => {
         tool !== 'liquify' &&
         tool !== 'frame' &&
         tool !== 'transform' &&
-        tool !== 'bucket' && (
+        tool !== 'bucket' &&
+        tool !== 'cutout' && (
         <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
           {tool === 'select' &&
             'Drag edges of any card to move • Drag empty space to marquee-select • Ctrl+V to paste images.'}
