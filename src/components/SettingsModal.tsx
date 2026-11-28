@@ -137,7 +137,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
             <div className="min-w-0">
               <h2 className="text-xs font-bold leading-tight truncate">Studio Settings</h2>
               <p className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-                Sparkie v0.2.4
+                Sparkie v0.2.5
               </p>
             </div>
           </div>
@@ -164,7 +164,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
           <div className="mt-auto pt-3 border-t flex flex-col gap-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
             <div className="flex items-center justify-between px-1 text-[10px]">
               <span style={{ color: 'var(--text-muted)' }}>Version</span>
-              <span className="font-mono font-bold" style={{ color: 'var(--accent)' }}>v0.2.4</span>
+              <span className="font-mono font-bold" style={{ color: 'var(--accent)' }}>v0.2.5</span>
             </div>
             <button
               type="button"
