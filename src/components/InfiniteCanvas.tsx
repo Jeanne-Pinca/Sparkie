@@ -22,6 +22,7 @@ import {
   renderStroke,
 } from '../utils/strokes';
 import {
+  combineSelection,
   getSelectionBounds,
   selectionToSvgPath,
   traceSelectionPath,
@@ -39,16 +40,10 @@ import { parseSparkieProject } from '../utils/sparkieFile';
 import { generateBoardThumbnail } from '../utils/thumbnail';
 import { runFloodFill } from '../utils/floodFill';
 import {
-  buildCutoutNodesFromPoints,
-  computeSmoothHandlesForNode,
-  cutoutImageBezier,
-  cutoutImagePolygon,
-  cutoutNodesToSvgPath,
+  cutoutImageRegion,
   magicRemoveBgFromImage,
-  simplifyClosedPathRdp,
-  subdivideCutoutSegment,
 } from '../utils/imageTools';
-import type { BrushType, CanvasItem, CutoutNode, ImageItem, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
+import type { BrushType, CanvasItem, ImageItem, LassoMode, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
 
 const BRUSH_TOOLS: BrushType[] = [
   'fountain',
@@ -261,13 +256,18 @@ export const InfiniteCanvas: React.FC = () => {
   const [transformPromptOpen, setTransformPromptOpen] = useState(false);
   const transformSessionRef = useRef<TransformSession | null>(null);
 
-  // On-Canvas Dedicated Image Cutout Tool state (world coordinates so full zoom/pan/rotate works!)
+  // On-Canvas Dedicated Image Cutout Tool state (boolean Lasso region: New / + Add / - Subtract!)
+  const [cutoutOp, setCutoutOp] = useState<LassoMode>('replace');
   const [cutoutDraft, setCutoutDraft] = useState<{
     imageId: string;
+    /** Completed boolean MultiPolygon region in world coordinates (supports +Add, -Sub, and holes!) */
+    region: SelectionRegion;
+    /** Undo stack for Add/Subtract steps inside the current cutout session */
+    history: SelectionRegion[];
+    /** Live stroke points currently being traced */
     points: [number, number][];
-    /** Figma-style cubic Bezier vector nodes once the path is closed */
-    nodes?: CutoutNode[];
-    selectedNodeIdx?: number | null;
+    /** Operation being applied by the currently-active live stroke */
+    activeOp: LassoMode;
     closed: boolean;
     hoverPt: [number, number] | null;
     /** When re-editing an existing cutout sticker, stores its previous src/size so Cancel restores cleanly */
@@ -275,9 +275,10 @@ export const InfiniteCanvas: React.FC = () => {
   } | null>(null);
   const cutoutDraftRef = useRef<{
     imageId: string;
+    region: SelectionRegion;
+    history: SelectionRegion[];
     points: [number, number][];
-    nodes?: CutoutNode[];
-    selectedNodeIdx?: number | null;
+    activeOp: LassoMode;
     closed: boolean;
     hoverPt: [number, number] | null;
     editingBackup?: { src: string; width: number; height: number; flippedX?: boolean };
@@ -1065,7 +1066,7 @@ export const InfiniteCanvas: React.FC = () => {
     }
   }, [tool, cancelCutoutDraft]);
 
-  // Re-open an existing cutout sticker's original image + editable Figma-style Bezier nodes on "Edit Cut"!
+  // Re-open an existing cutout sticker's original image + boolean Lasso region on "Edit Cut"!
   useEffect(() => {
     const onEditCutout = (ev: Event) => {
       const id = (ev as CustomEvent<string>).detail;
@@ -1075,39 +1076,39 @@ export const InfiniteCanvas: React.FC = () => {
       if (!img?.cutoutMeta) return;
       const meta = img.cutoutMeta;
       const backup = { src: img.src, width: img.width, height: img.height, flippedX: img.flippedX };
-      // Restore original full image temporarily so the user can adjust handles freely!
+      // Restore original full image temporarily so the user can +Add or -Subtract freely!
       updateItem(img.id, {
         src: meta.originalSrc,
         width: meta.origWidth,
         height: meta.origHeight,
         flippedX: meta.flippedX,
       });
-      const worldPts: [number, number][] = meta.normPoints.map(([nx, ny]) => [
-        img.x + nx * meta.origWidth,
-        img.y + ny * meta.origHeight,
-      ]);
-      const worldNodes: CutoutNode[] = meta.normNodes?.length
-        ? meta.normNodes.map((nd) => ({
-            x: img.x + nd.x * meta.origWidth,
-            y: img.y + nd.y * meta.origHeight,
-            hIn: nd.hIn ? [nd.hIn[0] * meta.origWidth, nd.hIn[1] * meta.origHeight] : [0, 0],
-            hOut: nd.hOut ? [nd.hOut[0] * meta.origWidth, nd.hOut[1] * meta.origHeight] : [0, 0],
-            mode: nd.mode ?? 'smooth',
-          }))
-        : buildCutoutNodesFromPoints(worldPts, meta.smoothCurve !== false);
+      const worldRegion: SelectionRegion = meta.normRegion?.length
+        ? meta.normRegion.map((poly) =>
+            poly.map((ring) =>
+              ring.map(([nx, ny]) => [img.x + nx * meta.origWidth, img.y + ny * meta.origHeight] as [number, number])
+            )
+          )
+        : combineSelection(
+            [],
+            meta.normPoints.map(([nx, ny]) => [img.x + nx * meta.origWidth, img.y + ny * meta.origHeight]),
+            'replace'
+          );
       const draft = {
         imageId: img.id,
-        points: worldPts,
-        nodes: worldNodes,
-        selectedNodeIdx: null,
+        region: worldRegion,
+        history: [],
+        points: [],
+        activeOp: 'add' as LassoMode,
         closed: true,
         hoverPt: null,
         editingBackup: backup,
       };
+      setCutoutOp('add');
       setTool('cutout');
       cutoutDraftRef.current = draft;
       setCutoutDraft(draft);
-      showToast('Click any node to curve handles • Double-click node to toggle smooth/corner ✦');
+      showToast('Lasso Cutout Edit — draw to +Add, or switch to −Sub (hold Alt) ✦');
     };
     window.addEventListener('sparkie-edit-cutout', onEditCutout);
     return () => window.removeEventListener('sparkie-edit-cutout', onEditCutout);
@@ -1147,58 +1148,31 @@ export const InfiniteCanvas: React.FC = () => {
   const commitOnCanvasCutout = useCallback(
     async (replaceOriginal: boolean) => {
       const draft = cutoutDraftRef.current;
-      const activeNodes = draft?.nodes;
-      if (!draft || (!activeNodes?.length && draft.points.length < 3)) return;
+      if (!draft || (draft.region.length === 0 && draft.points.length < 3)) return;
       const targetImg = useCanvasStore
         .getState()
         .items.find((it): it is ImageItem => it.id === draft.imageId && it.type === 'image');
       if (!targetImg) return;
 
-      const worldVecToNorm = (vx: number, vy: number): [number, number] => {
-        let dx = vx;
-        let dy = vy;
-        if (targetImg.rotation) {
-          const rad = (-targetImg.rotation * Math.PI) / 180;
-          const cos = Math.cos(rad);
-          const sin = Math.sin(rad);
-          const rx = dx * cos - dy * sin;
-          const ry = dx * sin + dy * cos;
-          dx = rx;
-          dy = ry;
-        }
-        return [dx / Math.max(1, targetImg.width), dy / Math.max(1, targetImg.height)];
-      };
+      const finalRegion =
+        draft.region.length > 0
+          ? draft.region
+          : combineSelection([], draft.points, 'replace');
+      if (finalRegion.length === 0) return;
 
-      const normNodes: CutoutNode[] | undefined = activeNodes?.length
-        ? activeNodes.map((nd) => {
-            const [nx, ny] = worldToImageNorm(targetImg, nd.x, nd.y);
-            return {
-              x: nx,
-              y: ny,
-              hIn: nd.hIn ? worldVecToNorm(nd.hIn[0], nd.hIn[1]) : [0, 0],
-              hOut: nd.hOut ? worldVecToNorm(nd.hOut[0], nd.hOut[1]) : [0, 0],
-              mode: nd.mode ?? 'smooth',
-            };
-          })
-        : undefined;
-      const normPts: [number, number][] = normNodes
-        ? normNodes.map((nd) => [nd.x, nd.y])
-        : draft.points.map(([wx, wy]) => worldToImageNorm(targetImg, wx, wy));
+      const normRegion: SelectionRegion = finalRegion.map((poly) =>
+        poly.map((ring) => ring.map(([wx, wy]) => worldToImageNorm(targetImg, wx, wy)))
+      );
+      const normPts: [number, number][] = normRegion[0]?.[0] ?? [];
 
       setLoadingMessage('Extracting scrapbook sticker...');
       try {
-        const result = normNodes
-          ? await cutoutImageBezier(targetImg.src, normNodes, {
-              flippedX: Boolean(targetImg.flippedX),
-              featherPx: cutoutFeather,
-              stickerBorder: false,
-            })
-          : await cutoutImagePolygon(targetImg.src, normPts, {
-              flippedX: Boolean(targetImg.flippedX),
-              featherPx: cutoutFeather,
-              stickerBorder: false,
-              smoothCurve: cutoutMode === 'freehand',
-            });
+        const result = await cutoutImageRegion(targetImg.src, normRegion, {
+          flippedX: Boolean(targetImg.flippedX),
+          featherPx: cutoutFeather,
+          stickerBorder: false,
+          smoothCurve: cutoutMode === 'freehand',
+        });
         if (!result) {
           showToast('Could not extract cutout from this image');
           return;
@@ -1209,7 +1183,7 @@ export const InfiniteCanvas: React.FC = () => {
         const meta = {
           originalSrc: targetImg.src,
           normPoints: normPts,
-          normNodes,
+          normRegion,
           flippedX: Boolean(targetImg.flippedX),
           smoothCurve: cutoutMode === 'freehand',
           featherPx: cutoutFeather,
@@ -1242,6 +1216,7 @@ export const InfiniteCanvas: React.FC = () => {
         cutoutDrawingRef.current = false;
         cutoutDraftRef.current = null;
         setCutoutDraft(null);
+        setCutoutOp('replace');
       } catch {
         showToast('Could not export cutout');
       } finally {
@@ -1621,10 +1596,28 @@ export const InfiniteCanvas: React.FC = () => {
         }
       }
 
-      if (e.key === 'Enter' && !inInput && cutoutDraftRef.current?.closed) {
+      if (e.key === 'Enter' && !inInput && (cutoutDraftRef.current?.region.length ?? 0) > 0) {
         e.preventDefault();
-        void commitOnCanvasCutout(false);
+        void commitOnCanvasCutout(Boolean(cutoutDraftRef.current?.editingBackup));
         return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && !inInput) {
+        const curDraft = cutoutDraftRef.current;
+        if (curDraft && curDraft.history.length > 0) {
+          e.preventDefault();
+          const prevRegion = curDraft.history[curDraft.history.length - 1];
+          const next = {
+            ...curDraft,
+            region: prevRegion,
+            history: curDraft.history.slice(0, -1),
+            points: [],
+            closed: prevRegion.length > 0,
+          };
+          cutoutDraftRef.current = next;
+          setCutoutDraft(next);
+          return;
+        }
       }
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 't' && !inInput) {
@@ -1644,28 +1637,6 @@ export const InfiniteCanvas: React.FC = () => {
       }
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && !inInput) {
-        const curDraft = cutoutDraftRef.current;
-        if (
-          curDraft?.closed &&
-          curDraft.nodes &&
-          curDraft.nodes.length > 3 &&
-          curDraft.selectedNodeIdx != null &&
-          curDraft.selectedNodeIdx >= 0 &&
-          curDraft.selectedNodeIdx < curDraft.nodes.length
-        ) {
-          e.preventDefault();
-          const delIdx = curDraft.selectedNodeIdx;
-          const nextNodes = curDraft.nodes.filter((_, i) => i !== delIdx);
-          const next = {
-            ...curDraft,
-            nodes: nextNodes,
-            points: nextNodes.map((nd) => [nd.x, nd.y] as [number, number]),
-            selectedNodeIdx: null,
-          };
-          cutoutDraftRef.current = next;
-          setCutoutDraft(next);
-          return;
-        }
         if (floatingSelectionRef.current) {
           e.preventDefault();
           commitFloatingSelection(true);
@@ -2086,8 +2057,8 @@ export const InfiniteCanvas: React.FC = () => {
       return;
     }
 
-    // CSP Hold-Alt Eyedropper (Alt without Ctrl): works identically at 1:1 exact pixel for both XP-Pen and mouse!
-    if ((altPressed || e.altKey) && !e.ctrlKey) {
+    // CSP Hold-Alt Eyedropper (Alt without Ctrl): disabled during Cutout so Alt = Subtract!
+    if ((altPressed || e.altKey) && !e.ctrlKey && tool !== 'cutout') {
       e.preventDefault();
       e.stopPropagation();
       isAltSamplingRef.current = true;
@@ -2232,14 +2203,28 @@ export const InfiniteCanvas: React.FC = () => {
         return;
       }
 
+      const effectiveOp: LassoMode =
+        !existing || existing.region.length === 0
+          ? 'replace'
+          : e.altKey
+            ? 'subtract'
+            : e.shiftKey
+              ? 'add'
+              : cutoutOp;
+
       if (cutoutMode === 'freehand') {
         // Allow starting anywhere (even just outside an image!) and auto-lock onto the first image touched!
         cutoutDrawingRef.current = true;
+        const keepExisting = existing && existing.region.length > 0 && effectiveOp !== 'replace';
         const next = {
-          imageId: hitImg?.id ?? '',
+          imageId: keepExisting ? existing.imageId : hitImg?.id ?? '',
+          region: keepExisting ? existing.region : [],
+          history: keepExisting ? existing.history : [],
           points: [[world.x, world.y] as [number, number]],
+          activeOp: effectiveOp,
           closed: false,
           hoverPt: null,
+          editingBackup: existing?.editingBackup,
         };
         cutoutDraftRef.current = next;
         setCutoutDraft(next);
@@ -2247,13 +2232,18 @@ export const InfiniteCanvas: React.FC = () => {
         return;
       }
 
-      // Polygon click-to-click mode: allow starting anywhere and auto-lock onto first image touched!
-      if (!existing || existing.closed) {
+      // Polygon click-to-click mode with New / + Add / - Subtract support!
+      if (!existing || existing.closed || existing.points.length === 0) {
+        const keepExisting = existing && existing.region.length > 0 && effectiveOp !== 'replace';
         const next = {
-          imageId: hitImg?.id ?? '',
+          imageId: keepExisting ? existing.imageId : hitImg?.id ?? '',
+          region: keepExisting ? existing.region : [],
+          history: keepExisting ? existing.history : [],
           points: [[world.x, world.y] as [number, number]],
+          activeOp: effectiveOp,
           closed: false,
           hoverPt: null,
+          editingBackup: existing?.editingBackup,
         };
         cutoutDraftRef.current = next;
         setCutoutDraft(next);
@@ -2269,16 +2259,19 @@ export const InfiniteCanvas: React.FC = () => {
             setCutoutDraft(null);
             return;
           }
+          const combined = combineSelection(existing.region, existing.points, existing.activeOp);
           const closedDraft = {
             ...existing,
             imageId: resolvedId,
-            nodes: buildCutoutNodesFromPoints(existing.points, false),
-            selectedNodeIdx: null,
-            closed: true,
+            region: combined,
+            history: [...existing.history.slice(-19), existing.region],
+            points: [],
+            closed: combined.length > 0,
             hoverPt: null,
           };
           cutoutDraftRef.current = closedDraft;
           setCutoutDraft(closedDraft);
+          if (combined.length > 0 && cutoutOp === 'replace') setCutoutOp('add');
           return;
         }
       }
@@ -3410,25 +3403,40 @@ export const InfiniteCanvas: React.FC = () => {
           }
         }
         if (resolvedId) {
-          const cleanPts =
-            cutoutMode === 'freehand' ? simplifyClosedPathRdp(cur.points, 14) : cur.points;
-          const nodes = buildCutoutNodesFromPoints(cleanPts, cutoutMode === 'freehand');
-          const closedDraft = {
-            ...cur,
-            imageId: resolvedId,
-            points: cleanPts,
-            nodes,
-            selectedNodeIdx: null,
-            closed: true,
-            hoverPt: null,
-          };
-          cutoutDraftRef.current = closedDraft;
-          setCutoutDraft(closedDraft);
+          const combined = combineSelection(cur.region, cur.points, cur.activeOp);
+          if (combined.length === 0 && !cur.editingBackup) {
+            cutoutDraftRef.current = null;
+            setCutoutDraft(null);
+            setCutoutOp('replace');
+          } else {
+            const closedDraft = {
+              ...cur,
+              imageId: resolvedId,
+              region: combined,
+              history: [...cur.history.slice(-19), cur.region],
+              points: [],
+              closed: combined.length > 0,
+              hoverPt: null,
+            };
+            cutoutDraftRef.current = closedDraft;
+            setCutoutDraft(closedDraft);
+            if (combined.length > 0 && cutoutOp === 'replace') setCutoutOp('add');
+          }
         } else {
-          cutoutDraftRef.current = null;
-          setCutoutDraft(null);
-          showToast('Trace over any reference image to cut it out');
+          if (cur.region.length > 0) {
+            const restored = { ...cur, points: [], closed: true, hoverPt: null };
+            cutoutDraftRef.current = restored;
+            setCutoutDraft(restored);
+          } else {
+            cutoutDraftRef.current = null;
+            setCutoutDraft(null);
+            showToast('Trace over any reference image to cut it out');
+          }
         }
+      } else if (cur && cur.region.length > 0) {
+        const restored = { ...cur, points: [], closed: true, hoverPt: null };
+        cutoutDraftRef.current = restored;
+        setCutoutDraft(restored);
       } else {
         cutoutDraftRef.current = null;
         setCutoutDraft(null);
@@ -3982,8 +3990,8 @@ export const InfiniteCanvas: React.FC = () => {
           }}
         />
 
-        {/* On-Canvas Dedicated Image Cutout — Figma-Style Smooth Cubic Bezier Vector Editor */}
-        {cutoutDraft && (cutoutDraft.points.length > 0 || (cutoutDraft.nodes?.length ?? 0) > 0) && (
+        {/* On-Canvas Dedicated Image Cutout — Boolean Lasso Overlay (New / + Add / - Subtract) */}
+        {cutoutDraft && (cutoutDraft.region.length > 0 || cutoutDraft.points.length > 0) && (
           <div
             className="absolute inset-0 origin-top-left pointer-events-none"
             style={{
@@ -3992,289 +4000,70 @@ export const InfiniteCanvas: React.FC = () => {
             }}
           >
             <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
-              {cutoutDraft.closed && cutoutDraft.nodes && cutoutDraft.nodes.length >= 3 ? (
-                <>
-                  {/* Smooth Cubic Bezier Closed Path (white halo + crisp Figma-style accent stroke) */}
-                  <path
-                    d={cutoutNodesToSvgPath(cutoutDraft.nodes)}
-                    fill="rgba(255, 92, 147, 0.10)"
-                    stroke="rgba(255, 255, 255, 0.9)"
-                    strokeWidth={3 / viewport.zoom}
-                  />
-                  <path
-                    d={cutoutNodesToSvgPath(cutoutDraft.nodes)}
-                    fill="none"
-                    stroke="#FF5C93"
-                    strokeWidth={1.6 / viewport.zoom}
-                  />
-
-                  {/* Clickable Bezier segments — click anywhere on the curve to add a new smooth Figma point! */}
-                  {cutoutDraft.nodes.map((nd, segIdx) => {
-                    const nextNd = cutoutDraft.nodes![(segIdx + 1) % cutoutDraft.nodes!.length];
-                    const cp1x = nd.x + (nd.hOut?.[0] ?? 0);
-                    const cp1y = nd.y + (nd.hOut?.[1] ?? 0);
-                    const cp2x = nextNd.x + (nextNd.hIn?.[0] ?? 0);
-                    const cp2y = nextNd.y + (nextNd.hIn?.[1] ?? 0);
-                    const segD = `M ${nd.x} ${nd.y} C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${nextNd.x} ${nextNd.y}`;
-                    return (
-                      <path
-                        key={`seg-${segIdx}`}
-                        d={segD}
-                        fill="none"
-                        stroke="transparent"
-                        strokeWidth={12 / viewport.zoom}
-                        className="pointer-events-auto cursor-copy"
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          e.preventDefault();
-                          const cur = cutoutDraftRef.current;
-                          if (!cur?.nodes) return;
-                          const { nodes: nextNodes, insertedIndex } = subdivideCutoutSegment(cur.nodes, segIdx);
-                          const next = {
-                            ...cur,
-                            nodes: nextNodes,
-                            points: nextNodes.map((n) => [n.x, n.y] as [number, number]),
-                            selectedNodeIdx: insertedIndex,
-                          };
-                          cutoutDraftRef.current = next;
-                          setCutoutDraft(next);
-                        }}
-                      />
-                    );
-                  })}
-
-                  {/* Figma-Style Tangent Lines for the Selected Anchor Node */}
-                  {cutoutDraft.selectedNodeIdx != null &&
-                    cutoutDraft.nodes[cutoutDraft.selectedNodeIdx] && (() => {
-                      const sel = cutoutDraft.nodes[cutoutDraft.selectedNodeIdx!];
-                      const hIn = sel.hIn ?? [0, 0];
-                      const hOut = sel.hOut ?? [0, 0];
-                      return (
-                        <g>
-                          {(Math.hypot(hIn[0], hIn[1]) > 0.5 || sel.mode === 'smooth') && (
-                            <line
-                              x1={sel.x}
-                              y1={sel.y}
-                              x2={sel.x + hIn[0]}
-                              y2={sel.y + hIn[1]}
-                              stroke="#FF5C93"
-                              strokeWidth={1.1 / viewport.zoom}
-                            />
-                          )}
-                          {(Math.hypot(hOut[0], hOut[1]) > 0.5 || sel.mode === 'smooth') && (
-                            <line
-                              x1={sel.x}
-                              y1={sel.y}
-                              x2={sel.x + hOut[0]}
-                              y2={sel.y + hOut[1]}
-                              stroke="#FF5C93"
-                              strokeWidth={1.1 / viewport.zoom}
-                            />
-                          )}
-                        </g>
-                      );
-                    })()}
-                </>
-              ) : (
-                <>
-                  <polyline
-                    points={(
-                      cutoutMode === 'polygon' && cutoutDraft.hoverPt
-                        ? [...cutoutDraft.points, cutoutDraft.hoverPt]
-                        : cutoutDraft.points
-                    )
-                      .map((p) => `${p[0]},${p[1]}`)
-                      .join(' ')}
-                    fill="none"
-                    stroke="#FFFFFF"
-                    strokeWidth={3 / viewport.zoom}
-                  />
-                  <polyline
-                    points={(
-                      cutoutMode === 'polygon' && cutoutDraft.hoverPt
-                        ? [...cutoutDraft.points, cutoutDraft.hoverPt]
-                        : cutoutDraft.points
-                    )
-                      .map((p) => `${p[0]},${p[1]}`)
-                      .join(' ')}
-                    fill="none"
-                    stroke="#FF5C93"
-                    strokeWidth={1.8 / viewport.zoom}
-                    strokeDasharray={`${5 / viewport.zoom} ${3 / viewport.zoom}`}
-                  />
-                  {cutoutMode === 'polygon' && (
-                    <circle
-                      cx={cutoutDraft.points[0][0]}
-                      cy={cutoutDraft.points[0][1]}
-                      r={5.5 / viewport.zoom}
-                      fill={cutoutDraft.points.length >= 3 ? '#2ECC71' : '#FF5C93'}
-                      stroke="#FFFFFF"
-                      strokeWidth={1.8 / viewport.zoom}
+              {/* Completed Boolean Cutout Region (supports +Add, -Sub & inner holes via evenodd!) */}
+              {cutoutDraft.region.length > 0 && (() => {
+                const d = selectionToSvgPath(cutoutDraft.region);
+                return (
+                  <g>
+                    <path
+                      d={d}
+                      fillRule="evenodd"
+                      fill="rgba(255, 92, 147, 0.13)"
+                      stroke="rgba(255, 255, 255, 0.92)"
+                      strokeWidth={3 / viewport.zoom}
                     />
-                  )}
-                </>
-              )}
-            </svg>
-
-            {/* Figma-Style Bezier Curve Diamond Handles for Selected Node */}
-            {cutoutDraft.closed &&
-              cutoutDraft.nodes &&
-              cutoutDraft.selectedNodeIdx != null &&
-              cutoutDraft.nodes[cutoutDraft.selectedNodeIdx] && (() => {
-                const selIdx = cutoutDraft.selectedNodeIdx!;
-                const sel = cutoutDraft.nodes![selIdx];
-                const handles: Array<{ kind: 'hIn' | 'hOut'; vec: [number, number] }> = [
-                  { kind: 'hIn', vec: sel.hIn ?? [0, 0] },
-                  { kind: 'hOut', vec: sel.hOut ?? [0, 0] },
-                ];
-                return handles.map(({ kind, vec }) => {
-                  if (Math.hypot(vec[0], vec[1]) < 0.5 && sel.mode !== 'smooth') return null;
-                  const hx = sel.x + vec[0];
-                  const hy = sel.y + vec[1];
-                  const hSize = 6.5 / viewport.zoom;
-                  return (
-                    <div
-                      key={`handle-${selIdx}-${kind}`}
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        e.preventDefault();
-                        const onMove = (ev: PointerEvent) => {
-                          const w = screenToWorld(ev.clientX, ev.clientY);
-                          const cur = cutoutDraftRef.current;
-                          if (!cur?.nodes || !cur.nodes[selIdx]) return;
-                          const node = cur.nodes[selIdx];
-                          const dx = w.x - node.x;
-                          const dy = w.y - node.y;
-                          const breakSym = ev.altKey;
-                          const nextNode: CutoutNode = { ...node, mode: breakSym ? 'corner' : node.mode ?? 'smooth' };
-                          const otherKind: 'hIn' | 'hOut' = kind === 'hIn' ? 'hOut' : 'hIn';
-                          nextNode[kind] = [dx, dy];
-                          if (!breakSym && nextNode.mode !== 'corner') {
-                            const len = Math.hypot(dx, dy);
-                            const otherVec = node[otherKind] ?? [0, 0];
-                            const otherLen = Math.hypot(otherVec[0], otherVec[1]) || len;
-                            if (len > 0.5) {
-                              nextNode[otherKind] = [(-dx / len) * otherLen, (-dy / len) * otherLen];
-                            }
-                          }
-                          const nextNodes = [...cur.nodes];
-                          nextNodes[selIdx] = nextNode;
-                          const next = { ...cur, nodes: nextNodes };
-                          cutoutDraftRef.current = next;
-                          setCutoutDraft(next);
-                        };
-                        const onUp = () => {
-                          window.removeEventListener('pointermove', onMove);
-                          window.removeEventListener('pointerup', onUp);
-                        };
-                        window.addEventListener('pointermove', onMove);
-                        window.addEventListener('pointerup', onUp);
-                      }}
-                      className="absolute pointer-events-auto cursor-grab active:cursor-grabbing"
-                      style={{
-                        left: hx,
-                        top: hy,
-                        width: hSize,
-                        height: hSize,
-                        transform: 'translate(-50%, -50%) rotate(45deg)',
-                        background: '#FFFFFF',
-                        border: `${1.5 / viewport.zoom}px solid #FF5C93`,
-                        boxShadow: '0 1px 3px rgba(0,0,0,0.22)',
-                      }}
-                      title="Drag to bend curve • Hold Alt to bend one side only"
+                    <path
+                      d={d}
+                      fillRule="evenodd"
+                      fill="none"
+                      stroke="#FF5C93"
+                      strokeWidth={1.7 / viewport.zoom}
+                      strokeDasharray={`${6 / viewport.zoom} ${4 / viewport.zoom}`}
+                      className="marching-ants"
                     />
-                  );
-                });
+                  </g>
+                );
               })()}
 
-            {/* Figma-Style Crisp Circular Anchor Nodes */}
-            {cutoutDraft.closed &&
-              cutoutDraft.nodes &&
-              cutoutDraft.nodes.map((nd, idx) => {
-                const isSel = cutoutDraft.selectedNodeIdx === idx;
-                const dotSize = (isSel ? 8.5 : 7.5) / viewport.zoom;
+              {/* Live Active Trace Loop (Pink for New/+Add, Red dashed for -Subtract!) */}
+              {cutoutDraft.points.length > 0 && (() => {
+                const isSub = cutoutDraft.activeOp === 'subtract';
+                const strokeColor = isSub ? '#EF4444' : '#FF5C93';
+                const fillTint = isSub ? 'rgba(239, 68, 68, 0.14)' : 'rgba(255, 92, 147, 0.12)';
+                const ptsList =
+                  cutoutMode === 'polygon' && cutoutDraft.hoverPt
+                    ? [...cutoutDraft.points, cutoutDraft.hoverPt]
+                    : cutoutDraft.points;
+                const ptsStr = ptsList.map((p) => `${p[0]},${p[1]}`).join(' ');
                 return (
-                  <div
-                    key={`node-${idx}`}
-                    onPointerDown={(e) => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      const cur0 = cutoutDraftRef.current;
-                      if (cur0) {
-                        const selDraft = { ...cur0, selectedNodeIdx: idx };
-                        cutoutDraftRef.current = selDraft;
-                        setCutoutDraft(selDraft);
-                      }
-                      const onMove = (ev: PointerEvent) => {
-                        const w = screenToWorld(ev.clientX, ev.clientY);
-                        const cur = cutoutDraftRef.current;
-                        if (!cur?.nodes || !cur.nodes[idx]) return;
-                        const nextNodes = [...cur.nodes];
-                        nextNodes[idx] = { ...nextNodes[idx], x: w.x, y: w.y };
-                        const next = {
-                          ...cur,
-                          nodes: nextNodes,
-                          points: nextNodes.map((n) => [n.x, n.y] as [number, number]),
-                          selectedNodeIdx: idx,
-                        };
-                        cutoutDraftRef.current = next;
-                        setCutoutDraft(next);
-                      };
-                      const onUp = () => {
-                        window.removeEventListener('pointermove', onMove);
-                        window.removeEventListener('pointerup', onUp);
-                      };
-                      window.addEventListener('pointermove', onMove);
-                      window.addEventListener('pointerup', onUp);
-                    }}
-                    onDoubleClick={(e) => {
-                      e.stopPropagation();
-                      const cur = cutoutDraftRef.current;
-                      if (!cur?.nodes || !cur.nodes[idx]) return;
-                      const node = cur.nodes[idx];
-                      const nextNodes = [...cur.nodes];
-                      if (node.mode === 'corner') {
-                        const { hIn, hOut } = computeSmoothHandlesForNode(cur.nodes, idx);
-                        nextNodes[idx] = { ...node, hIn, hOut, mode: 'smooth' };
-                      } else {
-                        nextNodes[idx] = { ...node, hIn: [0, 0], hOut: [0, 0], mode: 'corner' };
-                      }
-                      const next = { ...cur, nodes: nextNodes, selectedNodeIdx: idx };
-                      cutoutDraftRef.current = next;
-                      setCutoutDraft(next);
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const cur = cutoutDraftRef.current;
-                      if (!cur?.nodes || cur.nodes.length <= 3) return;
-                      const nextNodes = cur.nodes.filter((_, i) => i !== idx);
-                      const next = {
-                        ...cur,
-                        nodes: nextNodes,
-                        points: nextNodes.map((n) => [n.x, n.y] as [number, number]),
-                        selectedNodeIdx: null,
-                      };
-                      cutoutDraftRef.current = next;
-                      setCutoutDraft(next);
-                    }}
-                    className="absolute rounded-full pointer-events-auto cursor-grab active:cursor-grabbing"
-                    style={{
-                      left: nd.x,
-                      top: nd.y,
-                      width: dotSize,
-                      height: dotSize,
-                      transform: 'translate(-50%, -50%)',
-                      background: isSel ? '#FF5C93' : '#FFFFFF',
-                      border: `${1.6 / viewport.zoom}px solid ${isSel ? '#FFFFFF' : '#FF5C93'}`,
-                      boxShadow: isSel
-                        ? `0 0 0 ${1.5 / viewport.zoom}px #FF5C93, 0 1px 4px rgba(0,0,0,0.28)`
-                        : '0 1px 3px rgba(0,0,0,0.22)',
-                    }}
-                    title="Click to show curve handles • Drag to move • Double-click to toggle smooth/corner • Right-click or Del to remove"
-                  />
+                  <g>
+                    <polyline
+                      points={ptsStr}
+                      fill={fillTint}
+                      stroke="#FFFFFF"
+                      strokeWidth={3 / viewport.zoom}
+                    />
+                    <polyline
+                      points={ptsStr}
+                      fill="none"
+                      stroke={strokeColor}
+                      strokeWidth={1.8 / viewport.zoom}
+                      strokeDasharray={`${5 / viewport.zoom} ${3 / viewport.zoom}`}
+                    />
+                    {cutoutMode === 'polygon' && (
+                      <circle
+                        cx={cutoutDraft.points[0][0]}
+                        cy={cutoutDraft.points[0][1]}
+                        r={5.5 / viewport.zoom}
+                        fill={cutoutDraft.points.length >= 3 ? '#2ECC71' : strokeColor}
+                        stroke="#FFFFFF"
+                        strokeWidth={1.8 / viewport.zoom}
+                      />
+                    )}
+                  </g>
                 );
-              })}
+              })()}
+            </svg>
           </div>
         )}
 
@@ -4468,16 +4257,72 @@ export const InfiniteCanvas: React.FC = () => {
         </div>
       )}
 
-      {/* Floating On-Canvas Cutout Confirm Bar (Extract Sticker / Update / Replace / Cancel) */}
-      {cutoutDraft && (cutoutDraft.closed || (cutoutMode === 'polygon' && cutoutDraft.points.length >= 3)) && (
+      {/* Floating On-Canvas Cutout Lasso Bar (New / + Add / - Sub + Undo + Extract Sticker) */}
+      {cutoutDraft && (cutoutDraft.region.length > 0 || (cutoutMode === 'polygon' && cutoutDraft.points.length >= 3)) && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed top-15 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 shadow-xl border"
+          className="fixed top-15 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-2xl px-2 py-1.5 flex items-center gap-1 shadow-xl border"
           style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
         >
-          <span className="text-[11px] font-bold px-1" style={{ color: 'var(--accent)' }}>
-            {cutoutDraft.editingBackup ? 'Adjust Cutout' : 'Cutout Ready'}
-          </span>
+          {(
+            [
+              { id: 'replace', label: 'New', icon: <SquareDashed size={12} /> },
+              { id: 'add', label: 'Add', icon: <Plus size={12} /> },
+              { id: 'subtract', label: 'Sub', icon: <Minus size={12} /> },
+            ] as const
+          ).map((m) => {
+            const active = cutoutOp === m.id;
+            return (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => setCutoutOp(m.id)}
+                className="px-2 py-1 rounded-lg text-[11px] font-semibold flex items-center gap-1 transition-all"
+                style={{
+                  background: active ? (m.id === 'subtract' ? '#EF4444' : 'var(--accent)') : 'transparent',
+                  color: active ? '#FFFFFF' : 'var(--text-muted)',
+                }}
+                title={
+                  m.id === 'add'
+                    ? 'Add to cutout (or hold Shift while drawing)'
+                    : m.id === 'subtract'
+                      ? 'Subtract from cutout (or hold Alt while drawing)'
+                      : 'Start a fresh cutout'
+                }
+              >
+                {m.icon}
+                <span>{m.label}</span>
+              </button>
+            );
+          })}
+
+          <div className="w-px h-4 mx-0.5" style={{ background: 'var(--border-subtle)' }} />
+
+          {cutoutDraft.history.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                const cur = cutoutDraftRef.current;
+                if (!cur || cur.history.length === 0) return;
+                const prevRegion = cur.history[cur.history.length - 1];
+                const next = {
+                  ...cur,
+                  region: prevRegion,
+                  history: cur.history.slice(0, -1),
+                  points: [],
+                  closed: prevRegion.length > 0,
+                };
+                cutoutDraftRef.current = next;
+                setCutoutDraft(next);
+              }}
+              className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+              title="Undo last Add/Subtract loop (Ctrl+Z)"
+            >
+              ↺ Undo
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => void commitOnCanvasCutout(Boolean(cutoutDraft.editingBackup))}
@@ -4493,16 +4338,20 @@ export const InfiniteCanvas: React.FC = () => {
               className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
               style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
             >
-              Replace Original
+              Replace
             </button>
           )}
           <button
             type="button"
-            onClick={cancelCutoutDraft}
-            className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
-            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            onClick={() => {
+              setCutoutOp('replace');
+              cancelCutoutDraft();
+            }}
+            className="p-1 rounded-lg hover:opacity-75"
+            style={{ color: 'var(--text-muted)' }}
+            title={cutoutDraft.editingBackup ? 'Cancel (Esc)' : 'Clear cutout (Esc)'}
           >
-            {cutoutDraft.editingBackup ? 'Cancel' : 'Redraw'}
+            <X size={13} />
           </button>
         </div>
       )}

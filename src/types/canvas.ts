@@ -230,6 +230,7 @@ export interface ImageItem extends BaseCanvasItem {
     originalSrc: string;
     normPoints: [number, number][];
     normNodes?: CutoutNode[];
+    normRegion?: SelectionRegion;
     flippedX?: boolean;
     smoothCurve?: boolean;
     featherPx?: number;

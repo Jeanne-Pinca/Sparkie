@@ -1,5 +1,5 @@
 import { fetchImageDataUrlNative, isTauriRuntime } from './desktop';
-import type { CutoutNode } from '../types/canvas';
+import type { CutoutNode, SelectionRegion } from '../types/canvas';
 
 /**
  * Image Artist Utilities:
@@ -110,6 +110,125 @@ function smoothClosedPolygon(pts: [number, number][], passes = 2): [number, numb
     curr = next;
   }
   return curr;
+}
+
+/** Traces a smooth closed quadratic Bezier curve through polygon midpoints onto an existing path (supports evenodd holes!) */
+function addSmoothClosedRingToPath(ctx: CanvasRenderingContext2D, pts: [number, number][]) {
+  const clean =
+    pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]
+      ? pts.slice(0, -1)
+      : pts;
+  const smooth = smoothClosedPolygon(clean, 2);
+  const n = smooth.length;
+  if (n < 3) return;
+  const midX0 = (smooth[n - 1][0] + smooth[0][0]) / 2;
+  const midY0 = (smooth[n - 1][1] + smooth[0][1]) / 2;
+  ctx.moveTo(midX0, midY0);
+  for (let i = 0; i < n; i++) {
+    const curr = smooth[i];
+    const next = smooth[(i + 1) % n];
+    const mx = (curr[0] + next[0]) / 2;
+    const my = (curr[1] + next[1]) / 2;
+    ctx.quadraticCurveTo(curr[0], curr[1], mx, my);
+  }
+  ctx.closePath();
+}
+
+/** Extracts a smooth feathered PNG cutout from a boolean SelectionRegion (supports +Add, -Sub, multiple pieces & inner holes!) */
+export async function cutoutImageRegion(
+  src: string,
+  normRegion: SelectionRegion,
+  options: CutoutOptions = {}
+): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  if (!normRegion.length) return null;
+  const img = await loadImg(src);
+  if (!img || img.naturalWidth === 0 || img.naturalHeight === 0) return null;
+
+  const { flippedX = false, featherPx = 2, stickerBorder = false, smoothCurve = true } = options;
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+
+  let minX = iw;
+  let minY = ih;
+  let maxX = 0;
+  let maxY = 0;
+  let hasPoint = false;
+
+  const pxRegion: SelectionRegion = normRegion.map((poly) =>
+    poly.map((ring) =>
+      ring.map(([nx, ny]) => {
+        const x = Math.max(0, Math.min(iw, nx * iw));
+        const y = Math.max(0, Math.min(ih, ny * ih));
+        hasPoint = true;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+        return [x, y] as [number, number];
+      })
+    )
+  );
+  if (!hasPoint) return null;
+
+  const feather = Math.max(0, Math.min(12, featherPx));
+  const pad = Math.ceil(feather * 2) + 2;
+  const cropMinX = Math.max(0, Math.floor(minX) - pad);
+  const cropMinY = Math.max(0, Math.floor(minY) - pad);
+  const cropMaxX = Math.min(iw, Math.ceil(maxX) + pad);
+  const cropMaxY = Math.min(ih, Math.ceil(maxY) + pad);
+  const cropW = Math.max(4, cropMaxX - cropMinX);
+  const cropH = Math.max(4, cropMaxY - cropMinY);
+
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = cropW;
+  maskCanvas.height = cropH;
+  const mCtx = maskCanvas.getContext('2d');
+  if (!mCtx) return null;
+
+  mCtx.save();
+  if (feather > 0) mCtx.filter = `blur(${feather}px)`;
+  mCtx.fillStyle = '#000000';
+  mCtx.beginPath();
+  for (const poly of pxRegion) {
+    for (const ring of poly) {
+      const localRing: [number, number][] = ring.map(([x, y]) => [x - cropMinX, y - cropMinY]);
+      if (localRing.length < 3) continue;
+      if (smoothCurve && localRing.length >= 4) {
+        addSmoothClosedRingToPath(mCtx, localRing);
+      } else {
+        mCtx.moveTo(localRing[0][0], localRing[0][1]);
+        for (let i = 1; i < localRing.length; i++) mCtx.lineTo(localRing[i][0], localRing[i][1]);
+        mCtx.closePath();
+      }
+    }
+  }
+  mCtx.fill('evenodd');
+  mCtx.restore();
+
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = cropW;
+  outCanvas.height = cropH;
+  const ctx = outCanvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.drawImage(maskCanvas, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.save();
+  if (flippedX) {
+    ctx.translate(iw - cropMinX, -cropMinY);
+    ctx.scale(-1, 1);
+    ctx.drawImage(img, 0, 0, iw, ih);
+  } else {
+    ctx.drawImage(img, -cropMinX, -cropMinY, iw, ih);
+  }
+  ctx.restore();
+
+  const finalCanvas = stickerBorder ? applyStickerBorder(outCanvas) : outCanvas;
+  return {
+    dataUrl: finalCanvas.toDataURL('image/png'),
+    width: finalCanvas.width,
+    height: finalCanvas.height,
+  };
 }
 
 /** Traces a smooth closed quadratic Bezier curve through polygon midpoints (zero jagged corners!) */
