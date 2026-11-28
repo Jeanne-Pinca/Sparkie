@@ -118,6 +118,7 @@ export const LayersPanel: React.FC = () => {
   const renameFolder = useCanvasStore((s) => s.renameFolder);
   const renameItem = useCanvasStore((s) => s.renameItem);
   const toggleFolderCollapsed = useCanvasStore((s) => s.toggleFolderCollapsed);
+  const toggleFrameCollapsed = useCanvasStore((s) => s.toggleFrameCollapsed);
   const moveTreeNodes = useCanvasStore((s) => s.moveTreeNodes);
   const groupNodesInFolder = useCanvasStore((s) => s.groupNodesInFolder);
   const duplicateLayerNode = useCanvasStore((s) => s.duplicateLayerNode);
@@ -221,7 +222,9 @@ export const LayersPanel: React.FC = () => {
         const rect = el.getBoundingClientRect();
         if (e.clientY >= rect.top && e.clientY <= rect.bottom) {
           const relY = (e.clientY - rect.top) / Math.max(1, rect.height);
-          if (row.kind === 'folder') {
+          const isFrameContainer =
+            row.kind === 'item' && (row.data as CanvasItem).type === 'frame';
+          if (row.kind === 'folder' || isFrameContainer) {
             const pos = relY < 0.25 ? 'above' : relY > 0.75 ? 'below' : 'inside';
             matched = { target: { kind: row.kind, id: row.id }, position: pos };
           } else {
@@ -544,7 +547,7 @@ export const LayersPanel: React.FC = () => {
                 {isVisibleSelf ? <Eye size={12} /> : <EyeOff size={12} />}
               </button>
 
-              {/* Folder Collapse Chevron */}
+              {/* Folder or Artboard Frame Collapse Chevron */}
               {row.kind === 'folder' && (
                 <button
                   type="button"
@@ -562,13 +565,33 @@ export const LayersPanel: React.FC = () => {
                   )}
                 </button>
               )}
+              {row.kind === 'item' && (row.data as CanvasItem).type === 'frame' && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    toggleFrameCollapsed(row.id);
+                  }}
+                  className="p-0.5 -ml-0.5 rounded hover:opacity-80 shrink-0"
+                  style={{ color: 'var(--accent)' }}
+                  title="Expand / collapse Frame contents"
+                >
+                  {(row.data as { collapsed?: boolean }).collapsed ? (
+                    <ChevronRight size={12} />
+                  ) : (
+                    <ChevronDown size={12} />
+                  )}
+                </button>
+              )}
 
               {/* Row Kind Icon */}
               <span
                 className="shrink-0"
                 style={{
                   color:
-                    row.kind === 'layer' || row.kind === 'folder'
+                    row.kind === 'layer' ||
+                    row.kind === 'folder' ||
+                    (row.kind === 'item' && (row.data as CanvasItem).type === 'frame')
                       ? 'var(--accent)'
                       : 'var(--text-muted)',
                 }}
@@ -609,7 +632,11 @@ export const LayersPanel: React.FC = () => {
               ) : (
                 <span
                   className={`flex-1 min-w-0 text-[11px] truncate ${
-                    row.kind === 'folder' || isActiveSketch ? 'font-semibold' : 'font-medium'
+                    row.kind === 'folder' ||
+                    isActiveSketch ||
+                    (row.kind === 'item' && (row.data as CanvasItem).type === 'frame')
+                      ? 'font-semibold'
+                      : 'font-medium'
                   }`}
                   style={{
                     color: 'var(--text-main)',

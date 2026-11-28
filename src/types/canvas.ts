@@ -239,6 +239,7 @@ export interface FrameItem extends BaseCanvasItem {
   bgColor: string;
   guide: FrameGuideType;
   presetId?: string;
+  collapsed?: boolean;
 }
 
 export type CanvasItem = ImageItem | NoteItem | PaletteItem | SwatchItem | TextItem | FrameItem;

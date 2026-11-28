@@ -77,8 +77,28 @@ export function buildFlattenedLayerTree(
   respectCollapsed = false
 ): FlattenedTreeRow[] {
   const folderIds = new Set(folders.map((f) => f.id));
+  const frameIds = new Set(items.filter((i) => i.type === 'frame').map((i) => i.id));
+  const containerIds = new Set<string>([...folderIds, ...frameIds]);
   const normalizeParent = (pid?: string | null): string | null =>
-    pid && folderIds.has(pid) ? pid : null;
+    pid && containerIds.has(pid) ? pid : null;
+
+  const isContainerDescendant = (ancestorId: string, candidateParentId: string | null): boolean => {
+    let curr = candidateParentId;
+    const visited = new Set<string>();
+    while (curr) {
+      if (curr === ancestorId) return true;
+      if (visited.has(curr)) return true;
+      visited.add(curr);
+      const f = folders.find((fl) => fl.id === curr);
+      if (f) {
+        curr = normalizeParent(f.parentId);
+      } else {
+        const it = items.find((item) => item.id === curr);
+        curr = it ? normalizeParent(it.parentId) : null;
+      }
+    }
+    return false;
+  };
 
   const childrenMap = new Map<string | null, RawChild[]>();
   const pushChild = (child: RawChild) => {
@@ -89,24 +109,27 @@ export function buildFlattenedLayerTree(
 
   for (const f of folders) {
     const pid = normalizeParent(f.parentId);
-    // Guard against cyclic parent
-    const safePid = pid && isFolderDescendant(folders, f.id, pid) ? null : pid;
+    const safePid = pid && isContainerDescendant(f.id, pid) ? null : pid;
     pushChild({ kind: 'folder', id: f.id, parentId: safePid, order: f.order ?? 0, data: f });
   }
   for (const l of layers) {
+    // Support both explicit parentId and legacy frameId nesting
+    const rawPid = l.parentId ?? l.frameId ?? null;
     pushChild({
       kind: 'layer',
       id: l.id,
-      parentId: normalizeParent(l.parentId),
+      parentId: normalizeParent(rawPid),
       order: l.order ?? l.zIndex ?? 0,
       data: l,
     });
   }
   for (const it of items) {
+    const pid = normalizeParent(it.parentId);
+    const safePid = pid && it.type === 'frame' && isContainerDescendant(it.id, pid) ? null : pid;
     pushChild({
       kind: 'item',
       id: it.id,
-      parentId: normalizeParent(it.parentId),
+      parentId: safePid,
       order: it.order ?? it.zIndex ?? 0,
       data: it,
     });
@@ -117,7 +140,7 @@ export function buildFlattenedLayerTree(
     list.sort((a, b) => b.order - a.order);
   }
 
-  // First pass: full traversal (ignoring collapsed) to assign exact global bottom-to-top effectiveZ
+  // First pass: full traversal (ignoring collapsed) for display order
   const fullOrder: Omit<FlattenedTreeRow, 'effectiveZ'>[] = [];
 
   const visit = (
@@ -182,17 +205,39 @@ export function buildFlattenedLayerTree(
           effectiveLocked: effLock,
           data: item,
         });
+        if (item.type === 'frame' && (!skipCollapsed || !item.collapsed)) {
+          visit(item.id, depth + 1, effVis, effOp, effLock, skipCollapsed, out);
+        }
       }
     }
   };
 
   visit(null, 0, true, 1, false, false, fullOrder);
 
-  // Assign bottom-to-top zIndex (last row = 1, first row = N)
-  const total = fullOrder.length;
+  // Build render-priority order (top-to-bottom): for Artboard Frames, children get HIGHER zIndex
+  // than the Frame's paper background so board items & sketch layers inside a Frame always appear ON TOP of it!
+  const renderOrderKeys: string[] = [];
+  const visitRender = (parentId: string | null) => {
+    const siblings = childrenMap.get(parentId) ?? [];
+    for (const child of siblings) {
+      if (child.kind === 'folder') {
+        renderOrderKeys.push(nodeKey('folder', child.id));
+        visitRender(child.id);
+      } else if (child.kind === 'item' && (child.data as CanvasItem).type === 'frame') {
+        visitRender(child.id);
+        renderOrderKeys.push(nodeKey('item', child.id));
+      } else {
+        renderOrderKeys.push(nodeKey(child.kind, child.id));
+      }
+    }
+  };
+  visitRender(null);
+
+  // Assign bottom-to-top zIndex (last in renderOrderKeys = 1, first = N)
+  const total = renderOrderKeys.length;
   const zByKey = new Map<string, number>();
-  fullOrder.forEach((row, idx) => {
-    zByKey.set(nodeKey(row.kind, row.id), total - idx);
+  renderOrderKeys.forEach((k, idx) => {
+    zByKey.set(k, total - idx);
   });
 
   if (!respectCollapsed) {
@@ -225,12 +270,46 @@ export function moveNodesInTree(
   if (dragNodes.length === 0) return { layers, folders, items };
 
   const folderIds = new Set(folders.map((f) => f.id));
+  const frameIds = new Set(items.filter((i) => i.type === 'frame').map((i) => i.id));
+  const containerIds = new Set<string>([...folderIds, ...frameIds]);
   const normalizeParent = (pid?: string | null): string | null =>
-    pid && folderIds.has(pid) ? pid : null;
+    pid && containerIds.has(pid) ? pid : null;
 
-  // Determine destination parentId
+  const isContainerDescendant = (ancestorId: string, candidateParentId: string | null): boolean => {
+    let curr = candidateParentId;
+    const visited = new Set<string>();
+    while (curr) {
+      if (curr === ancestorId) return true;
+      if (visited.has(curr)) return true;
+      visited.add(curr);
+      const f = folders.find((fl) => fl.id === curr);
+      if (f) {
+        curr = normalizeParent(f.parentId);
+      } else {
+        const it = items.find((item) => item.id === curr);
+        curr = it ? normalizeParent(it.parentId) : null;
+      }
+    }
+    return false;
+  };
+
+  const findEnclosingFrameId = (parentId: string | null): string | null => {
+    let curr = parentId;
+    const visited = new Set<string>();
+    while (curr) {
+      if (frameIds.has(curr)) return curr;
+      if (visited.has(curr)) return null;
+      visited.add(curr);
+      const f = folders.find((fl) => fl.id === curr);
+      curr = f ? normalizeParent(f.parentId) : null;
+    }
+    return null;
+  };
+
+  // Determine destination parentId (supports dropping inside both Folders and Artboard Frames!)
   let destParentId: string | null = null;
-  if (position === 'inside' && target.kind === 'folder') {
+  const targetIsFrame = target.kind === 'item' && frameIds.has(target.id);
+  if (position === 'inside' && (target.kind === 'folder' || targetIsFrame)) {
     destParentId = target.id;
   } else {
     if (target.kind === 'folder') {
@@ -242,10 +321,13 @@ export function moveNodesInTree(
     }
   }
 
-  // Filter out invalid drags (dropping a folder into itself/descendant, or onto itself)
+  // Filter out invalid drags (dropping a folder/frame into itself or descendant)
   const validDrags = dragNodes.filter((d) => {
     if (d.kind === target.kind && d.id === target.id) return false;
-    if (d.kind === 'folder' && isFolderDescendant(folders, d.id, destParentId)) return false;
+    if (d.kind === 'folder' && isContainerDescendant(d.id, destParentId)) return false;
+    if (d.kind === 'item' && frameIds.has(d.id) && isContainerDescendant(d.id, destParentId)) {
+      return false;
+    }
     return true;
   });
   if (validDrags.length === 0) return { layers, folders, items };
@@ -313,10 +395,16 @@ export function moveNodesInTree(
       ? nextFolders.map((f) => (f.id === target.id ? { ...f, collapsed: false } : f))
       : nextFolders;
 
+  const destFrameId = findEnclosingFrameId(destParentId);
   const nextLayers = layers.map((l) => {
     const k = nodeKey('layer', l.id);
     if (dragSet.has(k)) {
-      return { ...l, parentId: destParentId, order: orderMap.get(k) ?? l.order };
+      return {
+        ...l,
+        parentId: destParentId,
+        frameId: destFrameId,
+        order: orderMap.get(k) ?? l.order,
+      };
     }
     if (orderMap.has(k)) {
       return { ...l, order: orderMap.get(k)! };
@@ -326,13 +414,17 @@ export function moveNodesInTree(
 
   const nextItems = items.map((it) => {
     const k = nodeKey('item', it.id);
+    let updated = it;
     if (dragSet.has(k)) {
-      return { ...it, parentId: destParentId, order: orderMap.get(k) ?? it.order };
+      updated = { ...it, parentId: destParentId, order: orderMap.get(k) ?? it.order };
+    } else if (orderMap.has(k)) {
+      updated = { ...it, order: orderMap.get(k)! };
     }
-    if (orderMap.has(k)) {
-      return { ...it, order: orderMap.get(k)! };
+    // Auto-expand destination Artboard Frame when dropping something inside it
+    if (position === 'inside' && targetIsFrame && it.id === target.id && updated.type === 'frame') {
+      updated = { ...updated, collapsed: false };
     }
-    return it;
+    return updated;
   });
 
   // Recompute flattened effectiveZ and sync zIndex for compatibility

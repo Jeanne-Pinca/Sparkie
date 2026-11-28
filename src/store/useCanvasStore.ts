@@ -316,6 +316,7 @@ interface CanvasState {
   ungroupFolder: (id: string) => void;
   renameFolder: (id: string, name: string) => void;
   toggleFolderCollapsed: (id: string) => void;
+  toggleFrameCollapsed: (id: string) => void;
   toggleFolderVisibility: (id: string) => void;
   toggleFolderLock: (id: string) => void;
   setFolderOpacity: (id: string, opacity: number) => void;
@@ -1855,10 +1856,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const height = customSize ? Math.max(40, Math.round(customSize.height)) : preset.height;
     const frameX = customSize?.topLeft ? Math.round(x) : Math.round(x - width / 2);
     const frameY = customSize?.topLeft ? Math.round(y) : Math.round(y - height / 2);
-    const parentId = getDefaultItemParent(s0.folders);
+    const parentId = null;
     const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
     const frameCount = s0.items.filter((i) => i.type === 'frame').length + 1;
-    // Place frames below existing sketch layers by default so artists can immediately sketch ON TOP of them!
+    // Place frames at root level in the Layers panel so board items & sketch layers nest cleanly inside!
     const minItemZ = s0.items.reduce((acc, item) => Math.min(acc, item.zIndex), 1);
     const newItem: FrameItem = {
       id: uid(),
@@ -1875,6 +1876,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       bgColor: '#FFFFFF',
       guide: 'none',
       presetId: customSize ? undefined : preset.id,
+      collapsed: false,
     };
     set((s) => ({
       items: [...s.items, newItem],
@@ -1965,12 +1967,38 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         return { items: nextItems };
       }
 
-      // Move all strokes belonging to sketch layers inside this Frame along with the Frame!
+      // Collect all descendant container IDs inside this Frame (the Frame itself + any nested folders)
+      const descendantContainers = new Set<string>([id]);
+      let added = true;
+      while (added) {
+        added = false;
+        for (const f of s.folders) {
+          if (f.parentId && descendantContainers.has(f.parentId) && !descendantContainers.has(f.id)) {
+            descendantContainers.add(f.id);
+            added = true;
+          }
+        }
+      }
+
+      // Move child board items nested inside this Frame along with it!
+      const movedItems = nextItems.map((it) => {
+        if (it.id === id) return it;
+        if (it.parentId && descendantContainers.has(it.parentId)) {
+          return { ...it, x: it.x + dx, y: it.y + dy } as CanvasItem;
+        }
+        return it;
+      });
+
+      // Move all strokes belonging to sketch layers nested inside this Frame along with the Frame!
       const frameLayerIds = new Set(
-        s.layers.filter((l) => l.frameId === id).map((l) => l.id)
+        s.layers
+          .filter(
+            (l) => l.frameId === id || (l.parentId && descendantContainers.has(l.parentId))
+          )
+          .map((l) => l.id)
       );
       if (frameLayerIds.size === 0) {
-        return { items: nextItems };
+        return { items: movedItems };
       }
 
       const nextStrokes = s.strokes.map((st) => {
@@ -1982,7 +2010,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         };
       });
 
-      return { items: nextItems, strokes: nextStrokes };
+      return { items: movedItems, strokes: nextStrokes };
     });
     scheduleSave(get);
   },
@@ -2149,9 +2177,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const frame = state.items.find((it) => it.id === frameId && it.type === 'frame');
     if (!frame || frame.type !== 'frame') return;
     state.pushHistory();
-    const existingCount = state.layers.filter((l) => l.frameId === frameId).length;
-    const parentId = frame.parentId ?? null;
-    const order = getNextOrderInParent(state.layers, state.folders, state.items, parentId);
+    const existingCount = state.layers.filter(
+      (l) => l.frameId === frameId || l.parentId === frameId
+    ).length;
+    const order = getNextOrderInParent(state.layers, state.folders, state.items, frameId);
     const maxZ = Math.max(
       frame.zIndex ?? 0,
       ...state.items.map((i) => i.zIndex),
@@ -2159,21 +2188,33 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     );
     const newLayer: Layer = {
       id: `layer-${uid()}`,
-      name: `${frame.title} • Layer ${existingCount + 1}`,
+      name: `Sketch Layer ${existingCount + 1}`,
       visible: true,
       opacity: 1,
       zIndex: maxZ + 1,
-      parentId,
+      parentId: frameId,
       order,
       frameId,
     };
     set((s) => ({
+      items: s.items.map((it) =>
+        it.id === frameId && it.type === 'frame' ? { ...it, collapsed: false } : it
+      ),
       layers: [...s.layers, newLayer],
       activeLayerId: newLayer.id,
       selectedLayerKeys: [nodeKey('layer', newLayer.id)],
     }));
     scheduleSave(get);
-    get().showToast(`Added clipped layer inside "${frame.title}" ✦`);
+    get().showToast(`Added sketch layer inside "${frame.title}" ✦`);
+  },
+
+  toggleFrameCollapsed: (id) => {
+    set((s) => ({
+      items: s.items.map((it) =>
+        it.id === id && it.type === 'frame' ? { ...it, collapsed: !it.collapsed } : it
+      ),
+    }));
+    scheduleSave(get);
   },
 
   clearActiveLayer: () => {
