@@ -177,19 +177,35 @@ function grainNoise(seed: number): number {
   return x - Math.floor(x);
 }
 
-/** Live global CSP Pen Pressure Curve configuration (updated from store) */
+/** Live global CSP Pen Pressure Curve & Dynamics configuration (updated from store) */
 let activePressureCurve: [number, number, number, number] = [0.25, 0.35, 0.75, 0.85];
 let activePressureAffectsSize = true;
 let activePressureAffectsOpacity = true;
+let activeSizeMin = 0.15;
+let activeOpacityMin = 0.25;
+let activeDensityPressure = false;
+let activeDensityMin = 0.4;
 
 export function setActivePressureConfig(
   curve: [number, number, number, number],
   affectsSize: boolean,
-  affectsOpacity: boolean
+  affectsOpacity: boolean,
+  dynamics?: {
+    sizeMin?: number;
+    opacityMin?: number;
+    densityPressure?: boolean;
+    densityMin?: number;
+  }
 ): void {
   activePressureCurve = curve;
   activePressureAffectsSize = affectsSize;
   activePressureAffectsOpacity = affectsOpacity;
+  if (dynamics) {
+    if (typeof dynamics.sizeMin === 'number') activeSizeMin = dynamics.sizeMin;
+    if (typeof dynamics.opacityMin === 'number') activeOpacityMin = dynamics.opacityMin;
+    if (typeof dynamics.densityPressure === 'boolean') activeDensityPressure = dynamics.densityPressure;
+    if (typeof dynamics.densityMin === 'number') activeDensityMin = dynamics.densityMin;
+  }
 }
 
 /** Evaluates a cubic Bezier curve from (0,0) to (1,1) with control points (x1,y1), (x2,y2) */
@@ -222,12 +238,22 @@ export function shapePressure(raw: number): number {
 
 function getSizePressure(raw: number, isPen: boolean | undefined, fallback = 0.78): number {
   if (!isPen) return fallback;
-  return activePressureAffectsSize ? shapePressure(raw) : 0.85;
+  if (!activePressureAffectsSize) return 0.85;
+  const shaped = shapePressure(raw);
+  return activeSizeMin + shaped * (1 - activeSizeMin);
 }
 
 function getOpacityPressure(raw: number, isPen: boolean | undefined, fallback = 0.78): number {
   if (!isPen) return fallback;
-  return activePressureAffectsOpacity ? shapePressure(raw) : 0.92;
+  if (!activePressureAffectsOpacity) return 0.92;
+  const shaped = shapePressure(raw);
+  return activeOpacityMin + shaped * (1 - activeOpacityMin);
+}
+
+export function getDensityPressure(raw: number, isPen: boolean | undefined): number {
+  if (!isPen || !activeDensityPressure) return 1;
+  const shaped = shapePressure(raw);
+  return activeDensityMin + shaped * (1 - activeDensityMin);
 }
 
 /**
@@ -765,20 +791,34 @@ export function renderStroke(
     ctx.globalCompositeOperation = 'destination-out';
   }
 
+  const startTaperAmt = stroke.startTaper ?? 0.2;
+  const endTaperAmt = stroke.endTaper ?? 0.2;
+  const getTaperScale = (idx: number, total: number): number => {
+    if (total <= 4 || (startTaperAmt <= 0.01 && endTaperAmt <= 0.01)) return 1;
+    const startSpan = Math.max(2, Math.round(startTaperAmt * 10));
+    const endSpan = Math.max(2, Math.round(endTaperAmt * 10));
+    const sFactor = startTaperAmt > 0.01 ? Math.min(1, (idx + 0.6) / startSpan) : 1;
+    const eFactor = endTaperAmt > 0.01 ? Math.min(1, (total - idx + 0.6) / endSpan) : 1;
+    const t = Math.min(sFactor, eFactor);
+    return 0.25 + t * 0.75;
+  };
+
   if (brush === 'fountain') {
-    if (points.length === 1) {
+    const len = points.length;
+    if (len === 1) {
       drawBallpointSegment(ctx, color, size, opacity, isPen, points[0], points[0], undefined, density);
-    } else if (points.length === 2) {
+    } else if (len === 2) {
       drawBallpointSegment(ctx, color, size, opacity, isPen, points[0], points[1], undefined, density);
     } else {
-      for (let i = 2; i < points.length; i++) {
-        drawBallpointSegment(ctx, color, size, opacity, isPen, points[i - 2], points[i - 1], points[i], density);
+      for (let i = 2; i < len; i++) {
+        const taper = getTaperScale(i, len);
+        drawBallpointSegment(ctx, color, size * taper, opacity, isPen, points[i - 2], points[i - 1], points[i], density);
       }
     }
   } else if (brush === 'highlighter') {
     ctx.globalAlpha = 0.28 * opacity * density;
     ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(12, size * 2.6);
+    ctx.lineWidth = Math.max(12, size * 2.6 * (stroke.thickness ?? 1));
     ctx.lineCap = 'butt';
     ctx.lineJoin = 'round';
     traceSmoothSpline(ctx, points);
@@ -789,26 +829,31 @@ export function renderStroke(
     ctx.lineWidth = Math.max(2.2, size * 0.65);
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.setLineDash([0.1, Math.max(8, size * 2.2)]);
+    const gapMult = 0.6 + (stroke.spacing ?? 0.25) * 4.5;
+    ctx.setLineDash([0.1, Math.max(6, size * gapMult)]);
     traceSmoothSpline(ctx, points);
     ctx.stroke();
     ctx.setLineDash([]);
   } else if (brush === 'pencil') {
-    for (let i = 1; i < points.length; i++) {
-      drawPencilSegment(ctx, color, size, opacity, isPen, points[i - 1], points[i], i, density);
+    const len = points.length;
+    for (let i = 1; i < len; i++) {
+      const taper = getTaperScale(i, len);
+      drawPencilSegment(ctx, color, size * taper, opacity, isPen, points[i - 1], points[i], i, density);
     }
   } else if (brush === 'soft') {
     const hardness = stroke.hardness ?? 0.4;
-    if (points.length === 1) {
+    const len = points.length;
+    if (len === 1) {
       drawSoftBrushSegment(ctx, color, size, opacity, hardness, isPen, points[0], points[0], undefined, density);
-    } else if (points.length === 2) {
+    } else if (len === 2) {
       drawSoftBrushSegment(ctx, color, size, opacity, hardness, isPen, points[0], points[1], undefined, density);
     } else {
-      for (let i = 2; i < points.length; i++) {
+      for (let i = 2; i < len; i++) {
+        const taper = getTaperScale(i, len);
         drawSoftBrushSegment(
           ctx,
           color,
-          size,
+          size * taper,
           opacity,
           hardness,
           isPen,
@@ -822,14 +867,16 @@ export function renderStroke(
   } else if (brush === 'oil') {
     const oilColors = stroke.oilColors;
     const tex = stroke.textureGrain ?? 0.4;
-    if (points.length === 1) {
+    const len = points.length;
+    if (len === 1) {
       const c0 = isEraser ? '#000000' : oilColors?.[0] ?? color;
       drawOilBrushSegment(ctx, c0, c0, size, opacity, density, isPen, points[0], points[0], tex, 0);
     } else {
-      for (let i = 1; i < points.length; i++) {
+      for (let i = 1; i < len; i++) {
         const c0 = isEraser ? '#000000' : oilColors?.[i - 1] ?? color;
         const c1 = isEraser ? '#000000' : oilColors?.[i] ?? c0;
-        drawOilBrushSegment(ctx, c0, c1, size, opacity, density, isPen, points[i - 1], points[i], tex, i);
+        const taper = getTaperScale(i, len);
+        drawOilBrushSegment(ctx, c0, c1, size * taper, opacity, density, isPen, points[i - 1], points[i], tex, i);
       }
     }
   } else if (brush === 'denseSketch') {
@@ -844,11 +891,8 @@ export function renderStroke(
       for (let i = 1; i < len; i++) {
         const c0 = isEraser ? '#000000' : oilColors?.[i - 1] ?? color;
         const c1 = isEraser ? '#000000' : oilColors?.[i] ?? c0;
-        // Starting & Ending Taper (smooth wispy ends over first/last 4 segments)
-        const startTaper = Math.min(1, (i + 0.5) / 4);
-        const endTaper = Math.min(1, (len - i + 0.5) / 4);
-        const taper = len > 6 ? Math.min(startTaper, endTaper) : 1;
-        drawDenseSketchSegment(ctx, c0, c1, size, opacity, density, hardness, tex, isPen, points[i - 1], points[i], i, 0.35 + taper * 0.65);
+        const taper = getTaperScale(i, len);
+        drawDenseSketchSegment(ctx, c0, c1, size, opacity, density, hardness, tex, isPen, points[i - 1], points[i], i, taper);
       }
     }
   }

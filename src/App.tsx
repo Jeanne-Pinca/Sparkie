@@ -26,6 +26,9 @@ export const App: React.FC = () => {
   const pressureCurve = useCanvasStore((s) => s.pressureCurve);
   const pressureAffectsSize = useCanvasStore((s) => s.pressureAffectsSize);
   const pressureAffectsOpacity = useCanvasStore((s) => s.pressureAffectsOpacity);
+  const sizeDynamics = useCanvasStore((s) => s.sizeDynamics);
+  const opacityDynamics = useCanvasStore((s) => s.opacityDynamics);
+  const densityDynamics = useCanvasStore((s) => s.densityDynamics);
   const saveNow = useCanvasStore((s) => s.saveNow);
   const saveToSparkieFile = useCanvasStore((s) => s.saveToSparkieFile);
   const openSparkieFile = useCanvasStore((s) => s.openSparkieFile);
@@ -36,8 +39,20 @@ export const App: React.FC = () => {
   const splitContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setActivePressureConfig(pressureCurve, pressureAffectsSize, pressureAffectsOpacity);
-  }, [pressureCurve, pressureAffectsSize, pressureAffectsOpacity]);
+    setActivePressureConfig(pressureCurve, pressureAffectsSize, pressureAffectsOpacity, {
+      sizeMin: sizeDynamics.minValue,
+      opacityMin: opacityDynamics.minValue,
+      densityPressure: densityDynamics.penPressure,
+      densityMin: densityDynamics.minValue,
+    });
+  }, [
+    pressureCurve,
+    pressureAffectsSize,
+    pressureAffectsOpacity,
+    sizeDynamics,
+    opacityDynamics,
+    densityDynamics,
+  ]);
 
   useEffect(() => {
     void hydrate();

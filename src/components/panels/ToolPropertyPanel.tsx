@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Activity,
   BookmarkPlus,
   ChevronDown,
   ChevronRight,
@@ -9,11 +10,13 @@ import {
   Plus,
   SquareDashed,
   Trash2,
+  Wrench,
   X,
 } from 'lucide-react';
 import { useCanvasStore } from '../../store/useCanvasStore';
 import { PressureCurveEditor } from '../PressureCurveEditor';
-import type { BrushType } from '../../types/canvas';
+import { SubToolDetailModal } from '../SubToolDetailModal';
+import type { BrushDynamicsConfig, BrushType, ToolPropId } from '../../types/canvas';
 
 const BRUSH_TOOLS: BrushType[] = [
   'fountain',
@@ -66,6 +69,8 @@ export const ToolPropertyPanel: React.FC = () => {
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetDraft, setPresetDraft] = useState('');
   const [showPressureCurve, setShowPressureCurve] = useState(false);
+  const [detailModalOpen, setDetailModalOpen] = useState(false);
+  const [openDynamics, setOpenDynamics] = useState<'size' | 'opacity' | 'density' | null>(null);
 
   const tool = useCanvasStore((s) => s.tool);
   const brushSize = useCanvasStore((s) => s.brushSize);
@@ -76,6 +81,15 @@ export const ToolPropertyPanel: React.FC = () => {
   const oilPaintAmount = useCanvasStore((s) => s.oilPaintAmount);
   const oilColorStretch = useCanvasStore((s) => s.oilColorStretch);
   const subColorMix = useCanvasStore((s) => s.subColorMix);
+  const brushThickness = useCanvasStore((s) => s.brushThickness);
+  const brushAngle = useCanvasStore((s) => s.brushAngle);
+  const brushSpacing = useCanvasStore((s) => s.brushSpacing);
+  const startTaper = useCanvasStore((s) => s.startTaper);
+  const endTaper = useCanvasStore((s) => s.endTaper);
+  const sizeDynamics = useCanvasStore((s) => s.sizeDynamics);
+  const opacityDynamics = useCanvasStore((s) => s.opacityDynamics);
+  const densityDynamics = useCanvasStore((s) => s.densityDynamics);
+  const visibleToolProps = useCanvasStore((s) => s.visibleToolProps);
   const stabilization = useCanvasStore((s) => s.stabilization);
   const eraserMode = useCanvasStore((s) => s.eraserMode);
   const lassoMode = useCanvasStore((s) => s.lassoMode);
@@ -95,6 +109,14 @@ export const ToolPropertyPanel: React.FC = () => {
   const setOilPaintAmount = useCanvasStore((s) => s.setOilPaintAmount);
   const setOilColorStretch = useCanvasStore((s) => s.setOilColorStretch);
   const setSubColorMix = useCanvasStore((s) => s.setSubColorMix);
+  const setBrushThickness = useCanvasStore((s) => s.setBrushThickness);
+  const setBrushAngle = useCanvasStore((s) => s.setBrushAngle);
+  const setBrushSpacing = useCanvasStore((s) => s.setBrushSpacing);
+  const setStartTaper = useCanvasStore((s) => s.setStartTaper);
+  const setEndTaper = useCanvasStore((s) => s.setEndTaper);
+  const setSizeDynamics = useCanvasStore((s) => s.setSizeDynamics);
+  const setOpacityDynamics = useCanvasStore((s) => s.setOpacityDynamics);
+  const setDensityDynamics = useCanvasStore((s) => s.setDensityDynamics);
   const setStabilization = useCanvasStore((s) => s.setStabilization);
   const setEraserMode = useCanvasStore((s) => s.setEraserMode);
   const setLassoMode = useCanvasStore((s) => s.setLassoMode);
@@ -110,6 +132,75 @@ export const ToolPropertyPanel: React.FC = () => {
 
   const isBrush = BRUSH_TOOLS.includes(tool as BrushType);
   const activePreset = savedBrushPresets.find((p) => p.id === activeBrushPresetId);
+  const isPropVisible = (id: ToolPropId) => visibleToolProps.includes(id);
+
+  const renderDynamicsToggle = (
+    key: 'size' | 'opacity' | 'density',
+    cfg: BrushDynamicsConfig
+  ) => {
+    const active = cfg.penPressure || cfg.velocity;
+    const isOpen = openDynamics === key;
+    return (
+      <button
+        type="button"
+        onClick={() => setOpenDynamics(isOpen ? null : key)}
+        className="w-5 h-5 rounded-md border flex items-center justify-center shrink-0 transition-all hover:opacity-90"
+        style={{
+          background: isOpen || active ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+          borderColor: isOpen || active ? 'var(--accent)' : 'var(--border-subtle)',
+          color: isOpen || active ? 'var(--accent)' : 'var(--text-muted)',
+        }}
+        title="Dynamics (Pen Pressure, Velocity & Minimum Value)"
+      >
+        <Activity size={10} />
+      </button>
+    );
+  };
+
+  const renderDynamicsInlinePopover = (
+    cfg: BrushDynamicsConfig,
+    onChange: (patch: Partial<BrushDynamicsConfig>) => void
+  ) => (
+    <div
+      className="p-2 rounded-xl border flex flex-col gap-1.5 mt-1 text-[10px]"
+      style={{ background: 'var(--bg-canvas)', borderColor: 'var(--accent)' }}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <label className="flex items-center gap-1 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cfg.penPressure}
+            onChange={(e) => onChange({ penPressure: e.target.checked })}
+            className="w-3 h-3 accent-[var(--accent)]"
+          />
+          <span>Pressure</span>
+        </label>
+        <label className="flex items-center gap-1 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={cfg.velocity}
+            onChange={(e) => onChange({ velocity: e.target.checked })}
+            className="w-3 h-3 accent-[var(--accent)]"
+          />
+          <span>Velocity</span>
+        </label>
+      </div>
+      <div className="flex flex-col gap-0.5">
+        <div className="flex justify-between">
+          <span style={{ color: 'var(--text-muted)' }}>Min Value</span>
+          <span className="font-mono font-semibold">{Math.round(cfg.minValue * 100)}%</span>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={100}
+          value={Math.round(cfg.minValue * 100)}
+          onChange={(e) => onChange({ minValue: Number(e.target.value) / 100 })}
+          className="w-full accent-[var(--accent)] h-1 cursor-pointer"
+        />
+      </div>
+    </div>
+  );
 
   const commitPreset = () => {
     if (!presetDraft.trim()) return;
@@ -325,31 +416,42 @@ export const ToolPropertyPanel: React.FC = () => {
         </div>
       )}
 
-      {/* Brush / Eraser Sliders */}
+      {/* Brush / Eraser Sliders (CSP Tool Property with Dynamics & Eye-Pinning) */}
       {(isBrush || tool === 'eraser') && (
         <div className="flex flex-col gap-2">
           {/* Brush Size */}
-          <div className="flex flex-col gap-0.5">
-            <div className="flex justify-between text-[10px]">
-              <span style={{ color: 'var(--text-muted)' }}>Brush Size</span>
-              <span className="font-mono font-semibold">{brushSize}px</span>
+          {(isPropVisible('brushSize') || tool === 'eraser') && (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex justify-between items-center text-[10px]">
+                <span style={{ color: 'var(--text-muted)' }}>Brush Size</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono font-semibold">{brushSize}px</span>
+                  {isBrush && renderDynamicsToggle('size', sizeDynamics)}
+                </div>
+              </div>
+              <input
+                type="range"
+                min={1}
+                max={40}
+                value={brushSize}
+                onChange={(e) => setBrushSize(Number(e.target.value))}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+              />
+              {isBrush &&
+                openDynamics === 'size' &&
+                renderDynamicsInlinePopover(sizeDynamics, setSizeDynamics)}
             </div>
-            <input
-              type="range"
-              min={1}
-              max={40}
-              value={brushSize}
-              onChange={(e) => setBrushSize(Number(e.target.value))}
-              className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
-            />
-          </div>
+          )}
 
           {/* Opacity */}
-          {isBrush && (
+          {isBrush && isPropVisible('opacity') && (
             <div className="flex flex-col gap-0.5">
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between items-center text-[10px]">
                 <span style={{ color: 'var(--text-muted)' }}>Opacity</span>
-                <span className="font-mono font-semibold">{Math.round(brushOpacity * 100)}%</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono font-semibold">{Math.round(brushOpacity * 100)}%</span>
+                  {renderDynamicsToggle('opacity', opacityDynamics)}
+                </div>
               </div>
               <input
                 type="range"
@@ -359,15 +461,20 @@ export const ToolPropertyPanel: React.FC = () => {
                 onChange={(e) => setBrushOpacity(Number(e.target.value) / 100)}
                 className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
               />
+              {openDynamics === 'opacity' &&
+                renderDynamicsInlinePopover(opacityDynamics, setOpacityDynamics)}
             </div>
           )}
 
           {/* CSP Brush Density */}
-          {isBrush && (
+          {isBrush && isPropVisible('density') && (
             <div className="flex flex-col gap-0.5">
-              <div className="flex justify-between text-[10px]">
+              <div className="flex justify-between items-center text-[10px]">
                 <span style={{ color: 'var(--text-muted)' }}>Brush Density</span>
-                <span className="font-mono font-semibold">{Math.round(brushDensity * 100)}%</span>
+                <div className="flex items-center gap-1.5">
+                  <span className="font-mono font-semibold">{Math.round(brushDensity * 100)}%</span>
+                  {renderDynamicsToggle('density', densityDynamics)}
+                </div>
               </div>
               <input
                 type="range"
@@ -377,11 +484,13 @@ export const ToolPropertyPanel: React.FC = () => {
                 onChange={(e) => setBrushDensity(Number(e.target.value) / 100)}
                 className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
               />
+              {openDynamics === 'density' &&
+                renderDynamicsInlinePopover(densityDynamics, setDensityDynamics)}
             </div>
           )}
 
-          {/* Hardness (Soft Brush & Dense Sketch) */}
-          {(tool === 'soft' || tool === 'denseSketch') && (
+          {/* Hardness */}
+          {isBrush && isPropVisible('hardness') && (tool === 'soft' || tool === 'denseSketch') && (
             <div className="flex flex-col gap-0.5">
               <div className="flex justify-between text-[10px]">
                 <span style={{ color: 'var(--text-muted)' }}>Hardness</span>
@@ -398,8 +507,60 @@ export const ToolPropertyPanel: React.FC = () => {
             </div>
           )}
 
+          {/* Pinned Brush Tip Thickness / Angle / Spacing */}
+          {isBrush && isPropVisible('thickness') && (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex justify-between text-[10px]">
+                <span style={{ color: 'var(--text-muted)' }}>Thickness</span>
+                <span className="font-mono font-semibold">{Math.round(brushThickness * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={100}
+                value={Math.round(brushThickness * 100)}
+                onChange={(e) => setBrushThickness(Number(e.target.value) / 100)}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+              />
+            </div>
+          )}
+
+          {isBrush && isPropVisible('angle') && (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex justify-between text-[10px]">
+                <span style={{ color: 'var(--text-muted)' }}>Tip Angle</span>
+                <span className="font-mono font-semibold">{brushAngle}°</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={180}
+                value={brushAngle}
+                onChange={(e) => setBrushAngle(Number(e.target.value))}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+              />
+            </div>
+          )}
+
+          {isBrush && isPropVisible('spacing') && (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex justify-between text-[10px]">
+                <span style={{ color: 'var(--text-muted)' }}>Spacing / Gap</span>
+                <span className="font-mono font-semibold">{Math.round(brushSpacing * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={5}
+                max={100}
+                value={Math.round(brushSpacing * 100)}
+                onChange={(e) => setBrushSpacing(Number(e.target.value) / 100)}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+              />
+            </div>
+          )}
+
           {/* World-Locked Paper / Canvas Texture Grain */}
-          {(tool === 'oil' || tool === 'denseSketch') && (
+          {isBrush && isPropVisible('texture') && (tool === 'oil' || tool === 'denseSketch') && (
             <div className="flex flex-col gap-0.5">
               <div className="flex justify-between text-[10px]">
                 <span style={{ color: 'var(--text-muted)' }}>Paper Texture</span>
@@ -419,55 +580,61 @@ export const ToolPropertyPanel: React.FC = () => {
           {/* CSP Wet Color Mixing (Impasto Oil & Dense Sketch) */}
           {(tool === 'oil' || tool === 'denseSketch') && (
             <>
-              <div className="flex flex-col gap-0.5">
-                <div className="flex justify-between text-[10px]">
-                  <span style={{ color: 'var(--text-muted)' }}>Amount of Paint</span>
-                  <span className="font-mono font-semibold">{Math.round(oilPaintAmount * 100)}%</span>
+              {isPropVisible('paintAmount') && (
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex justify-between text-[10px]">
+                    <span style={{ color: 'var(--text-muted)' }}>Amount of Paint</span>
+                    <span className="font-mono font-semibold">{Math.round(oilPaintAmount * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(oilPaintAmount * 100)}
+                    onChange={(e) => setOilPaintAmount(Number(e.target.value) / 100)}
+                    className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(oilPaintAmount * 100)}
-                  onChange={(e) => setOilPaintAmount(Number(e.target.value) / 100)}
-                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
-                />
-              </div>
+              )}
 
-              <div className="flex flex-col gap-0.5">
-                <div className="flex justify-between text-[10px]">
-                  <span style={{ color: 'var(--text-muted)' }}>Color Stretch</span>
-                  <span className="font-mono font-semibold">{Math.round(oilColorStretch * 100)}%</span>
+              {isPropVisible('colorStretch') && (
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex justify-between text-[10px]">
+                    <span style={{ color: 'var(--text-muted)' }}>Color Stretch</span>
+                    <span className="font-mono font-semibold">{Math.round(oilColorStretch * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(oilColorStretch * 100)}
+                    onChange={(e) => setOilColorStretch(Number(e.target.value) / 100)}
+                    className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(oilColorStretch * 100)}
-                  onChange={(e) => setOilColorStretch(Number(e.target.value) / 100)}
-                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
-                />
-              </div>
+              )}
 
-              <div className="flex flex-col gap-0.5">
-                <div className="flex justify-between text-[10px]">
-                  <span style={{ color: 'var(--text-muted)' }}>Sub-Color Mix</span>
-                  <span className="font-mono font-semibold">{Math.round(subColorMix * 100)}%</span>
+              {isPropVisible('subColorMix') && (
+                <div className="flex flex-col gap-0.5">
+                  <div className="flex justify-between text-[10px]">
+                    <span style={{ color: 'var(--text-muted)' }}>Sub-Color Mix</span>
+                    <span className="font-mono font-semibold">{Math.round(subColorMix * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(subColorMix * 100)}
+                    onChange={(e) => setSubColorMix(Number(e.target.value) / 100)}
+                    className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                  />
                 </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={100}
-                  value={Math.round(subColorMix * 100)}
-                  onChange={(e) => setSubColorMix(Number(e.target.value) / 100)}
-                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
-                />
-              </div>
+              )}
             </>
           )}
 
           {/* Stabilization */}
-          {isBrush && (
+          {isBrush && isPropVisible('stabilization') && (
             <div className="flex flex-col gap-0.5">
               <div className="flex justify-between text-[10px]">
                 <span style={{ color: 'var(--text-muted)' }}>Stabilization</span>
@@ -482,6 +649,40 @@ export const ToolPropertyPanel: React.FC = () => {
                 onChange={(e) => setStabilization(Number(e.target.value))}
                 className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
               />
+            </div>
+          )}
+
+          {/* Pinned Start / End Taper */}
+          {isBrush && isPropVisible('taper') && (
+            <div className="grid grid-cols-2 gap-2">
+              <div className="flex flex-col gap-0.5">
+                <div className="flex justify-between text-[10px]">
+                  <span style={{ color: 'var(--text-muted)' }}>Start Taper</span>
+                  <span className="font-mono font-semibold">{Math.round(startTaper * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(startTaper * 100)}
+                  onChange={(e) => setStartTaper(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                />
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <div className="flex justify-between text-[10px]">
+                  <span style={{ color: 'var(--text-muted)' }}>End Taper</span>
+                  <span className="font-mono font-semibold">{Math.round(endTaper * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(endTaper * 100)}
+                  onChange={(e) => setEndTaper(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                />
+              </div>
             </div>
           )}
 
@@ -537,19 +738,34 @@ export const ToolPropertyPanel: React.FC = () => {
                   </button>
                 </div>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => setSavingPreset(true)}
-                  className="w-full py-1.5 rounded-xl border text-[10px] font-semibold flex items-center justify-center gap-1 hover:opacity-85 transition-opacity"
-                  style={{
-                    background: 'var(--accent-soft)',
-                    borderColor: 'transparent',
-                    color: 'var(--accent)',
-                  }}
-                >
-                  <BookmarkPlus size={11} />
-                  <span>Save Brush Preset</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSavingPreset(true)}
+                    className="flex-1 py-1.5 rounded-xl border text-[10px] font-semibold flex items-center justify-center gap-1 hover:opacity-85 transition-opacity"
+                    style={{
+                      background: 'var(--accent-soft)',
+                      borderColor: 'transparent',
+                      color: 'var(--accent)',
+                    }}
+                  >
+                    <BookmarkPlus size={11} />
+                    <span>Save Preset</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDetailModalOpen(true)}
+                    className="w-7 h-7 rounded-xl border flex items-center justify-center shrink-0 hover:opacity-85 transition-all"
+                    style={{
+                      background: 'var(--bg-canvas)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--accent)',
+                    }}
+                    title="Sub Tool Detail (CSP Wrench — All Parameters & Eye Pinning)"
+                  >
+                    <Wrench size={12} />
+                  </button>
+                </div>
               )}
             </div>
           )}
@@ -579,6 +795,11 @@ export const ToolPropertyPanel: React.FC = () => {
           {tool === 'palette' && 'Click anywhere to drop a Pantone-style color palette card.'}
         </p>
       )}
+      <SubToolDetailModal
+        open={detailModalOpen}
+        onClose={() => setDetailModalOpen(false)}
+        toolLabel={activePreset ? activePreset.name : getToolDisplayName(tool)}
+      />
     </div>
   );
 };

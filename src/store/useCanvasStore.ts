@@ -31,6 +31,7 @@ import {
 } from '../utils/layerTree';
 import type {
   BoardSummary,
+  BrushDynamicsConfig,
   BrushType,
   CanvasItem,
   EraserMode,
@@ -50,6 +51,7 @@ import type {
   SwatchItem,
   TextItem,
   ThemeName,
+  ToolPropId,
   ToolType,
   Viewport,
   WorkspaceTab,
@@ -105,6 +107,16 @@ interface CanvasState {
   oilPaintAmount: number;
   oilColorStretch: number;
   subColorMix: number;
+  brushThickness: number;
+  brushAngle: number;
+  brushFollowDirection: boolean;
+  brushSpacing: number;
+  startTaper: number;
+  endTaper: number;
+  sizeDynamics: BrushDynamicsConfig;
+  opacityDynamics: BrushDynamicsConfig;
+  densityDynamics: BrushDynamicsConfig;
+  visibleToolProps: ToolPropId[];
   savedBrushPresets: SparkieBrushPreset[];
   activeBrushPresetId: string | null;
   presetColors: string[];
@@ -158,6 +170,16 @@ interface CanvasState {
   setOilPaintAmount: (amount: number) => void;
   setOilColorStretch: (stretch: number) => void;
   setSubColorMix: (mix: number) => void;
+  setBrushThickness: (thickness: number) => void;
+  setBrushAngle: (angle: number) => void;
+  toggleBrushFollowDirection: () => void;
+  setBrushSpacing: (spacing: number) => void;
+  setStartTaper: (taper: number) => void;
+  setEndTaper: (taper: number) => void;
+  setSizeDynamics: (patch: Partial<BrushDynamicsConfig>) => void;
+  setOpacityDynamics: (patch: Partial<BrushDynamicsConfig>) => void;
+  setDensityDynamics: (patch: Partial<BrushDynamicsConfig>) => void;
+  toggleToolPropVisible: (propId: ToolPropId) => void;
   saveBrushPreset: (name: string) => void;
   applyBrushPreset: (id: string) => void;
   deleteBrushPreset: (id: string) => void;
@@ -467,6 +489,26 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   oilPaintAmount: 0.82,
   oilColorStretch: 0.2,
   subColorMix: 0.21,
+  brushThickness: 1,
+  brushAngle: 0,
+  brushFollowDirection: true,
+  brushSpacing: 0.25,
+  startTaper: 0.2,
+  endTaper: 0.2,
+  sizeDynamics: { penPressure: true, velocity: false, minValue: 0.15 },
+  opacityDynamics: { penPressure: true, velocity: false, minValue: 0.25 },
+  densityDynamics: { penPressure: false, velocity: false, minValue: 0.4 },
+  visibleToolProps: [
+    'brushSize',
+    'opacity',
+    'density',
+    'hardness',
+    'texture',
+    'paintAmount',
+    'colorStretch',
+    'subColorMix',
+    'stabilization',
+  ],
   savedBrushPresets: [],
   activeBrushPresetId: null,
   presetColors: ['#3D2530', '#E57399', '#2A9D8F', '#F4A261'],
@@ -967,6 +1009,46 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setBrushTexture: (brushTexture) =>
     set({ brushTexture: Math.min(1, Math.max(0, brushTexture)) }),
 
+  setBrushThickness: (brushThickness) =>
+    set({ brushThickness: Math.min(1, Math.max(0.1, brushThickness)) }),
+
+  setBrushAngle: (brushAngle) =>
+    set({ brushAngle: Math.min(180, Math.max(0, Math.round(brushAngle))) }),
+
+  toggleBrushFollowDirection: () =>
+    set((s) => ({ brushFollowDirection: !s.brushFollowDirection })),
+
+  setBrushSpacing: (brushSpacing) =>
+    set({ brushSpacing: Math.min(1, Math.max(0.05, brushSpacing)) }),
+
+  setStartTaper: (startTaper) =>
+    set({ startTaper: Math.min(1, Math.max(0, startTaper)) }),
+
+  setEndTaper: (endTaper) =>
+    set({ endTaper: Math.min(1, Math.max(0, endTaper)) }),
+
+  setSizeDynamics: (patch) =>
+    set((s) => {
+      const next = { ...s.sizeDynamics, ...patch };
+      return { sizeDynamics: next, pressureAffectsSize: next.penPressure };
+    }),
+
+  setOpacityDynamics: (patch) =>
+    set((s) => {
+      const next = { ...s.opacityDynamics, ...patch };
+      return { opacityDynamics: next, pressureAffectsOpacity: next.penPressure };
+    }),
+
+  setDensityDynamics: (patch) =>
+    set((s) => ({ densityDynamics: { ...s.densityDynamics, ...patch } })),
+
+  toggleToolPropVisible: (propId) =>
+    set((s) => ({
+      visibleToolProps: s.visibleToolProps.includes(propId)
+        ? s.visibleToolProps.filter((id) => id !== propId)
+        : [...s.visibleToolProps, propId],
+    })),
+
   setOilPaintAmount: (oilPaintAmount) =>
     set({ oilPaintAmount: Math.min(1, Math.max(0, oilPaintAmount)) }),
 
@@ -1005,6 +1087,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       colorStretch: s.oilColorStretch,
       subColorMix: s.subColorMix,
       stabilization: s.stabilization,
+      thickness: s.brushThickness,
+      angle: s.brushAngle,
+      followDirection: s.brushFollowDirection,
+      spacing: s.brushSpacing,
+      startTaper: s.startTaper,
+      endTaper: s.endTaper,
+      sizeDynamics: { ...s.sizeDynamics },
+      opacityDynamics: { ...s.opacityDynamics },
+      densityDynamics: { ...s.densityDynamics },
     };
     set((cur) => ({
       savedBrushPresets: [...cur.savedBrushPresets, preset],
@@ -1030,6 +1121,15 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       oilColorStretch: preset.colorStretch,
       subColorMix: preset.subColorMix,
       stabilization: preset.stabilization,
+      brushThickness: preset.thickness ?? 1,
+      brushAngle: preset.angle ?? 0,
+      brushFollowDirection: preset.followDirection ?? true,
+      brushSpacing: preset.spacing ?? 0.25,
+      startTaper: preset.startTaper ?? 0.2,
+      endTaper: preset.endTaper ?? 0.2,
+      sizeDynamics: preset.sizeDynamics ?? { penPressure: true, velocity: false, minValue: 0.15 },
+      opacityDynamics: preset.opacityDynamics ?? { penPressure: true, velocity: false, minValue: 0.25 },
+      densityDynamics: preset.densityDynamics ?? { penPressure: false, velocity: false, minValue: 0.4 },
     });
   },
 

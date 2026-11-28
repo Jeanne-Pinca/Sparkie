@@ -9,6 +9,28 @@ export type BrushType =
   | 'highlighter'
   | 'dotted';
 
+export interface BrushDynamicsConfig {
+  penPressure: boolean;
+  velocity: boolean;
+  /** Minimum value 0..1 when pressure is lightest */
+  minValue: number;
+}
+
+export type ToolPropId =
+  | 'brushSize'
+  | 'opacity'
+  | 'density'
+  | 'hardness'
+  | 'thickness'
+  | 'angle'
+  | 'spacing'
+  | 'texture'
+  | 'paintAmount'
+  | 'colorStretch'
+  | 'subColorMix'
+  | 'stabilization'
+  | 'taper';
+
 export interface SparkieBrushPreset {
   id: string;
   name: string;
@@ -22,6 +44,15 @@ export interface SparkieBrushPreset {
   colorStretch: number;
   subColorMix: number;
   stabilization: number;
+  thickness?: number;
+  angle?: number;
+  followDirection?: boolean;
+  spacing?: number;
+  startTaper?: number;
+  endTaper?: number;
+  sizeDynamics?: BrushDynamicsConfig;
+  opacityDynamics?: BrushDynamicsConfig;
+  densityDynamics?: BrushDynamicsConfig;
 }
 
 export type EraserMode = 'precise' | 'stroke';
@@ -203,6 +234,13 @@ export interface StrokeItem {
   paintAmount?: number;
   colorStretch?: number;
   subColorMix?: number;
+  /** CSP Brush Tip & Taper parameters */
+  thickness?: number;
+  angle?: number;
+  followDirection?: boolean;
+  spacing?: number;
+  startTaper?: number;
+  endTaper?: number;
   /** Per-point wet-mixed RGB hex colors sampled live from the canvas for Impasto Oil / Dense Sketch */
   oilColors?: string[];
   points: StrokePoint[];
