@@ -67,10 +67,11 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
   const frameLayers = layers.filter((l) => l.frameId === item.id);
   const isActiveFrameLayer = frameLayers.some((l) => l.id === activeLayerId);
 
-  // Header drag (always works in select mode, lets you move the frame like Figma)
+  // Header drag (works in select mode; clicking header in any mode still selects & blurs inputs so shortcuts apply!)
   const handleHeaderPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0 || !isSelectMode || isRenaming) return;
+    if (e.button !== 0 || isRenaming) return;
     e.stopPropagation();
+    (document.activeElement as HTMLElement | null)?.blur?.();
 
     if (e.shiftKey) {
       toggleSelectItem(item.id);
@@ -78,7 +79,7 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
       selectItem(item.id);
     }
 
-    if (locked) return;
+    if (!isSelectMode || locked) return;
     pushHistory();
     dragRef.current = {
       startX: e.clientX,
@@ -282,7 +283,7 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
         pointerEvents: 'none',
       }}
     >
-      {/* Figma-Style Floating Top-Left Frame Header */}
+      {/* Figma-Style Floating Top-Left Frame Header (ALWAYS clickable even in Brush Mode!) */}
       <div
         onPointerDown={handleHeaderPointerDown}
         className="absolute left-0 flex items-center gap-1.5 select-none"
@@ -291,8 +292,8 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
           marginBottom: `${6 * invScale}px`,
           transformOrigin: 'bottom left',
           transform: `scale(${invScale})`,
-          pointerEvents: isSelectMode ? 'auto' : 'none',
-          cursor: isSelectMode && !locked ? 'grab' : 'default',
+          pointerEvents: 'auto',
+          cursor: isSelectMode && !locked ? 'grab' : 'pointer',
         }}
       >
         <div
@@ -358,72 +359,70 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
           )}
         </div>
 
-        {/* Quick Frame Actions (+ Layer, Fill, Guide, Export PNG, Delete) */}
-        {isSelectMode && (
-          <div
-            onPointerDown={(e) => e.stopPropagation()}
-            className={`flex items-center gap-0.5 px-1 py-0.5 rounded-lg border shadow-sm transition-opacity ${
-              isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-            }`}
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-main)',
+        {/* Quick Frame Actions (+ Layer, Fill, Guide, Export PNG, Delete) — ALWAYS clickable even in Brush Mode! */}
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className={`flex items-center gap-0.5 px-1 py-0.5 rounded-lg border shadow-sm transition-opacity ${
+            isSelected ? 'opacity-100' : 'opacity-75 hover:opacity-100'
+          }`}
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-main)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              addLayerToFrame(item.id);
             }}
+            className="h-5 px-1.5 rounded-md flex items-center gap-0.5 text-[9px] font-bold hover:bg-black/5"
+            style={{ color: 'var(--accent)' }}
+            title="Add a clipped sketch layer inside this frame (moves with frame!)"
           >
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                addLayerToFrame(item.id);
-              }}
-              className="h-5 px-1.5 rounded-md flex items-center gap-0.5 text-[9px] font-bold hover:bg-black/5"
-              style={{ color: 'var(--accent)' }}
-              title="Add a clipped sketch layer inside this frame (moves with frame!)"
-            >
-              <Layers size={10} />
-              <span>+Layer</span>
-            </button>
-            <button
-              type="button"
-              onClick={cycleFill}
-              className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-black/5"
-              title="Cycle paper fill (White / Warm / Dark / Transparent)"
-            >
-              <Palette size={11} />
-            </button>
-            <button
-              type="button"
-              onClick={cycleGuide}
-              className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-black/5"
-              style={{ color: guide !== 'none' ? 'var(--accent)' : undefined }}
-              title="Cycle composition guide (None / Rule of Thirds / Center / Golden)"
-            >
-              <Grid3X3 size={11} />
-            </button>
-            <button
-              type="button"
-              onClick={handleExportPng}
-              disabled={exporting}
-              className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-black/5"
-              style={{ color: 'var(--accent)' }}
-              title="Export Frame as crisp 2x PNG"
-            >
-              <Download size={11} />
-            </button>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                deleteItem(item.id);
-              }}
-              className="w-5 h-5 rounded-md flex items-center justify-center hover:text-red-500 hover:bg-black/5"
-              title="Delete Frame"
-            >
-              <Trash2 size={11} />
-            </button>
-          </div>
-        )}
+            <Layers size={10} />
+            <span>+Layer</span>
+          </button>
+          <button
+            type="button"
+            onClick={cycleFill}
+            className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-black/5"
+            title="Cycle paper fill (White / Warm / Dark / Transparent)"
+          >
+            <Palette size={11} />
+          </button>
+          <button
+            type="button"
+            onClick={cycleGuide}
+            className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-black/5"
+            style={{ color: guide !== 'none' ? 'var(--accent)' : undefined }}
+            title="Cycle composition guide (None / Rule of Thirds / Center / Golden)"
+          >
+            <Grid3X3 size={11} />
+          </button>
+          <button
+            type="button"
+            onClick={handleExportPng}
+            disabled={exporting}
+            className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-black/5"
+            style={{ color: 'var(--accent)' }}
+            title="Export Frame as crisp 2x PNG"
+          >
+            <Download size={11} />
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              deleteItem(item.id);
+            }}
+            className="w-5 h-5 rounded-md flex items-center justify-center hover:text-red-500 hover:bg-black/5"
+            title="Delete Frame"
+          >
+            <Trash2 size={11} />
+          </button>
+        </div>
       </div>
 
       {/* Frame Artboard Surface — pointer-events-none when drawing so brushes sketch right on top! */}

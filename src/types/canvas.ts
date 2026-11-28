@@ -68,6 +68,7 @@ export type ToolType =
   | 'select'
   | 'hand'
   | 'lasso'
+  | 'transform'
   | 'liquify'
   | 'frame'
   | 'note'

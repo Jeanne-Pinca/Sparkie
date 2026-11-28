@@ -79,6 +79,8 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
 
   const beginDrag = (e: React.PointerEvent) => {
     e.stopPropagation();
+    // Blur any focused input/textarea so canvas shortcuts (Backspace, Ctrl+T, F, etc.) work immediately on this card!
+    (document.activeElement as HTMLElement | null)?.blur?.();
 
     if (e.shiftKey) {
       toggleSelectItem(item.id);

@@ -365,7 +365,7 @@ export const LayersPanel: React.FC = () => {
 
   return (
     <div className="flex flex-col gap-2.5 h-full min-h-0 select-none">
-      {/* Top Action Strip: + Sketch | + Folder | Group */}
+      {/* Top Action Strip: + Sketch | + Folder | Delete Selected */}
       <div className="flex items-center justify-between gap-1">
         <div className="flex items-center gap-1">
           <button
@@ -394,13 +394,35 @@ export const LayersPanel: React.FC = () => {
           </button>
         </div>
 
-        <span
-          className="text-[10px] px-1.5 py-0.5 rounded-full font-mono"
-          style={{ background: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
-          title="Drag rows to reorder or drop into folders • Ctrl+G to group"
-        >
-          {rows.length}
-        </span>
+        <div className="flex items-center gap-1">
+          {primarySelectedRow && (
+            <button
+              type="button"
+              disabled={primarySelectedRow.kind === 'layer' && layers.length <= 1}
+              onClick={() => handleDeleteNode(primarySelectedRow.kind, primarySelectedRow.id)}
+              className="w-6 h-6 rounded-lg border flex items-center justify-center hover:text-red-500 hover:border-red-300 disabled:opacity-35 transition-colors"
+              style={{
+                background: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)',
+              }}
+              title={
+                primarySelectedRow.kind === 'layer' && layers.length <= 1
+                  ? 'Keep at least 1 sketch layer'
+                  : `Delete "${getRowLabel(primarySelectedRow)}"`
+              }
+            >
+              <Trash2 size={11} />
+            </button>
+          )}
+          <span
+            className="text-[10px] px-1.5 py-0.5 rounded-full font-mono"
+            style={{ background: 'var(--bg-canvas)', color: 'var(--text-muted)' }}
+            title="Drag rows to reorder or drop into folders/frames • Ctrl+G to group"
+          >
+            {rows.length}
+          </span>
+        </div>
       </div>
 
       {/* Shared CSP-style Opacity Slider for Selected Layer / Folder / Item */}
@@ -683,6 +705,22 @@ export const LayersPanel: React.FC = () => {
                 >
                   {Math.round(ownOpacity * 100)}%
                 </span>
+              )}
+
+              {/* Quick 1-click Delete on Hover */}
+              {!(row.kind === 'layer' && layers.length <= 1) && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleDeleteNode(row.kind, row.id);
+                  }}
+                  className="p-0.5 rounded opacity-0 group-hover:opacity-75 hover:!opacity-100 hover:text-red-500 shrink-0 transition-opacity"
+                  style={{ color: 'var(--text-muted)' }}
+                  title={`Delete "${getRowLabel(row)}"`}
+                >
+                  <Trash2 size={11} />
+                </button>
               )}
 
               {/* Lock Toggle (visible if locked or on row hover) */}

@@ -49,6 +49,8 @@ function getToolDisplayName(tool: string): string {
       return 'Eraser';
     case 'lasso':
       return 'Lasso Selection';
+    case 'transform':
+      return 'Free Transform';
     case 'liquify':
       return 'Liquify';
     case 'select':
@@ -960,8 +962,74 @@ export const ToolPropertyPanel: React.FC = () => {
         </div>
       )}
 
+      {/* CSP Free Transform Controls */}
+      {tool === 'transform' && (
+        <div className="flex flex-col gap-2">
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'flipX' }))}
+              className="py-1.5 rounded-xl border text-[10px] font-semibold hover:opacity-85"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              ⇄ Flip H
+            </button>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'flipY' }))}
+              className="py-1.5 rounded-xl border text-[10px] font-semibold hover:opacity-85"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              ⇅ Flip V
+            </button>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'rotL' }))}
+              className="py-1.5 rounded-xl border text-[10px] font-semibold hover:opacity-85"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              ↶ -90°
+            </button>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'rotR' }))}
+              className="py-1.5 rounded-xl border text-[10px] font-semibold hover:opacity-85"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              ↷ +90°
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-1">
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'apply' }))}
+              className="py-1.5 rounded-xl text-[10px] font-bold text-white hover:opacity-90"
+              style={{ background: 'var(--accent)' }}
+            >
+              Apply (Enter)
+            </button>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'cancel' }))}
+              className="py-1.5 rounded-xl border text-[10px] font-semibold hover:opacity-85"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              Cancel (Esc)
+            </button>
+          </div>
+          <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            Drag box to move • Drag handles to scale (<b>Shift</b> locks ratio) • Drag top circle to rotate (<b>Shift</b> snaps 15°) • <b>Ctrl+T</b> anytime.
+          </p>
+        </div>
+      )}
+
       {/* Helpful quick hints for non-brush tools */}
-      {!isBrush && tool !== 'eraser' && tool !== 'lasso' && tool !== 'liquify' && tool !== 'frame' && (
+      {!isBrush &&
+        tool !== 'eraser' &&
+        tool !== 'lasso' &&
+        tool !== 'liquify' &&
+        tool !== 'frame' &&
+        tool !== 'transform' && (
         <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
           {tool === 'select' &&
             'Drag edges of any card to move • Drag empty space to marquee-select • Ctrl+V to paste images.'}

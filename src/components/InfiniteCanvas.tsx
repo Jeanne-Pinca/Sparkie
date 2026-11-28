@@ -210,6 +210,32 @@ export const InfiniteCanvas: React.FC = () => {
     currY: number;
   } | null>(null);
 
+  interface TransformSession {
+    layerId: string;
+    sourceCanvas: HTMLCanvasElement;
+    cutRegion: SelectionRegion;
+    origCx: number;
+    origCy: number;
+    origW: number;
+    origH: number;
+    cx: number;
+    cy: number;
+    width: number;
+    height: number;
+    rotation: number;
+    flipX: boolean;
+    flipY: boolean;
+  }
+  const [transformSession, setTransformSession] = useState<TransformSession | null>(null);
+  const transformSessionRef = useRef<TransformSession | null>(null);
+  const transformDragRef = useRef<{
+    mode: 'move' | 'rotate' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
+    startWorldX: number;
+    startWorldY: number;
+    startAngle: number;
+    orig: TransformSession;
+  } | null>(null);
+
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const isPanningRef = useRef(false);
   const isZoomingRef = useRef(false);
@@ -622,6 +648,338 @@ export const InfiniteCanvas: React.FC = () => {
     }
   }, []);
 
+  // --- CSP-STYLE FREE TRANSFORM ENGINE (Move, Scale, Rotate, Flip on Selection or Whole Layer) ---
+  const renderTransformLive = useCallback(
+    (sess: TransformSession) => {
+      const live = liveCanvasRef.current;
+      const lCtx = live?.getContext('2d');
+      if (!live || !lCtx) return;
+      const { dpr, offsetX, offsetY } = canvasRectRef.current;
+
+      // Also keep the original cut area temporarily erased on the visible layer DOM canvas
+      const domC = layerDomRefs.current.get(sess.layerId);
+      const cachedC = layerCacheRef.current.get(sess.layerId);
+      if (domC && cachedC) {
+        const dCtx = domC.getContext('2d');
+        if (dCtx) {
+          dCtx.save();
+          dCtx.setTransform(1, 0, 0, 1, 0, 0);
+          dCtx.clearRect(0, 0, domC.width, domC.height);
+          dCtx.drawImage(cachedC, 0, 0);
+          dCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          dCtx.translate(viewport.x + offsetX, viewport.y + offsetY);
+          dCtx.scale(viewport.zoom, viewport.zoom);
+          dCtx.globalCompositeOperation = 'destination-out';
+          traceSelectionPath(dCtx, sess.cutRegion);
+          dCtx.fill('evenodd');
+          dCtx.restore();
+        }
+      }
+
+      lCtx.save();
+      lCtx.setTransform(1, 0, 0, 1, 0, 0);
+      lCtx.clearRect(0, 0, live.width, live.height);
+      lCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      lCtx.translate(viewport.x + offsetX, viewport.y + offsetY);
+      lCtx.scale(viewport.zoom, viewport.zoom);
+
+      const layerObj = layers.find((l) => l.id === sess.layerId);
+      if (layerObj?.frameId) {
+        const frame = items.find((it) => it.id === layerObj.frameId && it.type === 'frame');
+        if (frame) {
+          lCtx.beginPath();
+          lCtx.rect(frame.x, frame.y, frame.width, frame.height);
+          lCtx.clip();
+        }
+      }
+
+      lCtx.translate(sess.cx, sess.cy);
+      lCtx.rotate(sess.rotation);
+      lCtx.scale(sess.flipX ? -1 : 1, sess.flipY ? -1 : 1);
+      lCtx.imageSmoothingEnabled = true;
+      lCtx.imageSmoothingQuality = 'high';
+      lCtx.drawImage(
+        sess.sourceCanvas,
+        -sess.width / 2,
+        -sess.height / 2,
+        sess.width,
+        sess.height
+      );
+      lCtx.restore();
+    },
+    [viewport, layers, items]
+  );
+
+  const cancelTransformSession = useCallback(() => {
+    transformDragRef.current = null;
+    transformSessionRef.current = null;
+    setTransformSession(null);
+    clearLiveCanvas();
+    compositeVisibleLayers();
+    if (useCanvasStore.getState().tool === 'transform') {
+      setTool('select');
+    }
+  }, [clearLiveCanvas, compositeVisibleLayers, setTool]);
+
+  const commitTransformSession = useCallback(() => {
+    const sess = transformSessionRef.current;
+    if (!sess) return;
+    transformDragRef.current = null;
+    transformSessionRef.current = null;
+    setTransformSession(null);
+
+    const { dpr } = canvasRectRef.current;
+    const hw = sess.width / 2;
+    const hh = sess.height / 2;
+    const cos = Math.cos(sess.rotation);
+    const sin = Math.sin(sess.rotation);
+    const corners = [
+      [-hw, -hh],
+      [hw, -hh],
+      [hw, hh],
+      [-hw, hh],
+    ].map(([lx, ly]) => [sess.cx + lx * cos - ly * sin, sess.cy + lx * sin + ly * cos]);
+
+    const minX = Math.min(...corners.map((c) => c[0]));
+    const maxX = Math.max(...corners.map((c) => c[0]));
+    const minY = Math.min(...corners.map((c) => c[1]));
+    const maxY = Math.max(...corners.map((c) => c[1]));
+    const worldW = Math.max(2, maxX - minX);
+    const worldH = Math.max(2, maxY - minY);
+
+    const pixelScale = Math.min(3, Math.max(1.5, viewport.zoom * dpr));
+    const outW = Math.min(2800, Math.max(2, Math.ceil(worldW * pixelScale)));
+    const outH = Math.min(2800, Math.max(2, Math.ceil(worldH * pixelScale)));
+    const outCanvas = document.createElement('canvas');
+    outCanvas.width = outW;
+    outCanvas.height = outH;
+    const oCtx = outCanvas.getContext('2d');
+    if (oCtx) {
+      oCtx.save();
+      oCtx.scale(outW / worldW, outH / worldH);
+      oCtx.translate(sess.cx - minX, sess.cy - minY);
+      oCtx.rotate(sess.rotation);
+      oCtx.scale(sess.flipX ? -1 : 1, sess.flipY ? -1 : 1);
+      oCtx.imageSmoothingEnabled = true;
+      oCtx.imageSmoothingQuality = 'high';
+      oCtx.drawImage(
+        sess.sourceCanvas,
+        -sess.width / 2,
+        -sess.height / 2,
+        sess.width,
+        sess.height
+      );
+      oCtx.restore();
+    }
+
+    const tempKey = `mem-tr-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    registerStampCanvas(tempKey, outCanvas);
+    const stampId = commitLiquifyRegion(sess.cutRegion, {
+      dataUrl: tempKey,
+      x: minX,
+      y: minY,
+      width: worldW,
+      height: worldH,
+    });
+
+    clearLiveCanvas();
+    layerSigRef.current.delete(sess.layerId);
+    cacheMetaRef.current.strokeCount = -1;
+    setTimeout(() => {
+      const realDataUrl = outCanvas.toDataURL('image/png');
+      registerStampCanvas(realDataUrl, outCanvas);
+      patchStrokeStampUrl(stampId, realDataUrl);
+    }, 30);
+
+    setTool('select');
+    showToast('Applied Transform ✦');
+  }, [viewport.zoom, commitLiquifyRegion, patchStrokeStampUrl, clearLiveCanvas, setTool, showToast]);
+
+  const startTransformSession = useCallback(() => {
+    const state = useCanvasStore.getState();
+    const targetLayerId = state.activeLayerId || state.layers[0]?.id || 'layer-1';
+    const layerObj = state.layers.find((l) => l.id === targetLayerId);
+    if (layerObj?.locked) {
+      showToast('Active sketch layer is locked');
+      setTool('select');
+      return;
+    }
+
+    const lc = layerCacheRef.current.get(targetLayerId);
+    const lCtx = lc?.getContext('2d', { willReadFrequently: true });
+    if (!lc || !lCtx || lc.width === 0 || lc.height === 0) {
+      showToast('Nothing on active sketch layer to transform');
+      setTool('select');
+      return;
+    }
+
+    const { dpr, offsetX, offsetY } = canvasRectRef.current;
+    let worldMinX = 0;
+    let worldMinY = 0;
+    let worldW = 0;
+    let worldH = 0;
+    let cutRegion: SelectionRegion = [];
+
+    if (state.selectionRegion.length > 0) {
+      const b = getSelectionBounds(state.selectionRegion);
+      if (!b || b.width < 2 || b.height < 2) {
+        showToast('Selection is too small to transform');
+        setTool('select');
+        return;
+      }
+      worldMinX = b.minX;
+      worldMinY = b.minY;
+      worldW = b.width;
+      worldH = b.height;
+      cutRegion = state.selectionRegion;
+    } else {
+      // Fast 2-pixel stride scan on layerCache to find tight non-transparent artwork bounds!
+      const data = lCtx.getImageData(0, 0, lc.width, lc.height).data;
+      let pMinX = lc.width;
+      let pMinY = lc.height;
+      let pMaxX = -1;
+      let pMaxY = -1;
+      for (let y = 0; y < lc.height; y += 2) {
+        const rowOff = y * lc.width * 4;
+        for (let x = 0; x < lc.width; x += 2) {
+          if (data[rowOff + x * 4 + 3] > 6) {
+            if (x < pMinX) pMinX = x;
+            if (x > pMaxX) pMaxX = x;
+            if (y < pMinY) pMinY = y;
+            if (y > pMaxY) pMaxY = y;
+          }
+        }
+      }
+      if (pMaxX < pMinX || pMaxY < pMinY) {
+        showToast('Active sketch layer is empty');
+        setTool('select');
+        return;
+      }
+      const pad = 4;
+      pMinX = Math.max(0, pMinX - pad);
+      pMinY = Math.max(0, pMinY - pad);
+      pMaxX = Math.min(lc.width - 1, pMaxX + pad);
+      pMaxY = Math.min(lc.height - 1, pMaxY + pad);
+
+      worldMinX = ((pMinX / dpr) - offsetX - viewport.x) / viewport.zoom;
+      worldMinY = ((pMinY / dpr) - offsetY - viewport.y) / viewport.zoom;
+      worldW = ((pMaxX - pMinX + 1) / dpr) / viewport.zoom;
+      worldH = ((pMaxY - pMinY + 1) / dpr) / viewport.zoom;
+      cutRegion = [
+        [
+          [
+            [worldMinX - 2, worldMinY - 2],
+            [worldMinX + worldW + 2, worldMinY - 2],
+            [worldMinX + worldW + 2, worldMinY + worldH + 2],
+            [worldMinX - 2, worldMinY + worldH + 2],
+            [worldMinX - 2, worldMinY - 2],
+          ],
+        ],
+      ];
+    }
+
+    const sx = Math.max(0, Math.floor((worldMinX * viewport.zoom + viewport.x + offsetX) * dpr));
+    const sy = Math.max(0, Math.floor((worldMinY * viewport.zoom + viewport.y + offsetY) * dpr));
+    const sw = Math.max(2, Math.min(lc.width - sx, Math.ceil(worldW * viewport.zoom * dpr)));
+    const sh = Math.max(2, Math.min(lc.height - sy, Math.ceil(worldH * viewport.zoom * dpr)));
+
+    const src = document.createElement('canvas');
+    src.width = sw;
+    src.height = sh;
+    const sCtx = src.getContext('2d');
+    if (!sCtx) return;
+
+    if (state.selectionRegion.length > 0) {
+      sCtx.save();
+      sCtx.scale(viewport.zoom * dpr, viewport.zoom * dpr);
+      sCtx.translate(-worldMinX, -worldMinY);
+      traceSelectionPath(sCtx, state.selectionRegion);
+      sCtx.clip('evenodd');
+      sCtx.setTransform(1, 0, 0, 1, 0, 0);
+      sCtx.drawImage(lc, sx, sy, sw, sh, 0, 0, sw, sh);
+      sCtx.restore();
+    } else {
+      sCtx.drawImage(lc, sx, sy, sw, sh, 0, 0, sw, sh);
+    }
+
+    const sess: TransformSession = {
+      layerId: targetLayerId,
+      sourceCanvas: src,
+      cutRegion,
+      origCx: worldMinX + worldW / 2,
+      origCy: worldMinY + worldH / 2,
+      origW: worldW,
+      origH: worldH,
+      cx: worldMinX + worldW / 2,
+      cy: worldMinY + worldH / 2,
+      width: worldW,
+      height: worldH,
+      rotation: 0,
+      flipX: false,
+      flipY: false,
+    };
+    transformSessionRef.current = sess;
+    setTransformSession(sess);
+    renderTransformLive(sess);
+  }, [viewport, renderTransformLive, setTool, showToast]);
+
+  // Auto-start / auto-cancel Transform session when switching to/from 'transform' tool
+  useEffect(() => {
+    if (tool === 'transform') {
+      if (!transformSessionRef.current) {
+        startTransformSession();
+      }
+    } else if (transformSessionRef.current) {
+      cancelTransformSession();
+    }
+  }, [tool, startTransformSession, cancelTransformSession]);
+
+  // Keep live transform preview aligned if user pans/zooms mid-transform
+  useEffect(() => {
+    if (transformSessionRef.current) {
+      renderTransformLive(transformSessionRef.current);
+    }
+  }, [viewport, renderTransformLive]);
+
+  // Listen to quick transform buttons from ToolPropertyPanel (Flip H/V, Rotate ±90°, Apply, Cancel)
+  useEffect(() => {
+    const onAction = (ev: Event) => {
+      const action = (ev as CustomEvent<string>).detail;
+      const sess = transformSessionRef.current;
+      if (!sess) return;
+      if (action === 'apply') {
+        commitTransformSession();
+        return;
+      }
+      if (action === 'cancel') {
+        cancelTransformSession();
+        return;
+      }
+      let next = sess;
+      if (action === 'flipX') next = { ...sess, flipX: !sess.flipX };
+      else if (action === 'flipY') next = { ...sess, flipY: !sess.flipY };
+      else if (action === 'rotL') next = { ...sess, rotation: sess.rotation - Math.PI / 2 };
+      else if (action === 'rotR') next = { ...sess, rotation: sess.rotation + Math.PI / 2 };
+      else if (action === 'reset') {
+        next = {
+          ...sess,
+          cx: sess.origCx,
+          cy: sess.origCy,
+          width: sess.origW,
+          height: sess.origH,
+          rotation: 0,
+          flipX: false,
+          flipY: false,
+        };
+      }
+      transformSessionRef.current = next;
+      setTransformSession(next);
+      renderTransformLive(next);
+    };
+    window.addEventListener('sparkie-transform', onAction);
+    return () => window.removeEventListener('sparkie-transform', onAction);
+  }, [commitTransformSession, cancelTransformSession, renderTransformLive]);
+
   // Flattens an active floating Ctrl+Drag selection onto its layer (1 single Undoable step!)
   const commitFloatingSelection = useCallback(
     (discardPixels = false) => {
@@ -813,6 +1171,27 @@ export const InfiniteCanvas: React.FC = () => {
 
       if (e.key === 'Escape') {
         setQuickBrushMenu(null);
+        if (transformSessionRef.current) {
+          e.preventDefault();
+          cancelTransformSession();
+          return;
+        }
+      }
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 't' && !inInput) {
+        e.preventDefault();
+        if (transformSessionRef.current) {
+          commitTransformSession();
+        } else {
+          setTool('transform');
+        }
+        return;
+      }
+
+      if (e.key === 'Enter' && !inInput && transformSessionRef.current) {
+        e.preventDefault();
+        commitTransformSession();
+        return;
       }
 
       if ((e.key === 'Delete' || e.key === 'Backspace') && !inInput) {
@@ -2456,6 +2835,169 @@ export const InfiniteCanvas: React.FC = () => {
           );
         })}
 
+        {/* Interactive CSP Free Transform Bounding Box Overlay */}
+        {transformSession && (
+          <div
+            className="absolute inset-0 origin-top-left pointer-events-none"
+            style={{
+              zIndex: 920,
+              transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+            }}
+          >
+            {(() => {
+              const s = transformSession;
+              const inv = Math.max(0.55, Math.min(2.2, 1 / viewport.zoom));
+              const beginHandle = (
+                mode: 'move' | 'rotate' | 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w',
+                e: React.PointerEvent
+              ) => {
+                e.stopPropagation();
+                e.preventDefault();
+                const w = screenToWorld(e.clientX, e.clientY);
+                const startAngle = Math.atan2(w.y - s.cy, w.x - s.cx);
+                const orig = { ...s };
+                transformDragRef.current = {
+                  mode,
+                  startWorldX: w.x,
+                  startWorldY: w.y,
+                  startAngle,
+                  orig,
+                };
+
+                const onMove = (ev: PointerEvent) => {
+                  const td = transformDragRef.current;
+                  if (!td) return;
+                  const cur = screenToWorld(ev.clientX, ev.clientY);
+                  const dx = cur.x - td.startWorldX;
+                  const dy = cur.y - td.startWorldY;
+                  let next = { ...td.orig };
+
+                  if (td.mode === 'move') {
+                    next.cx = td.orig.cx + dx;
+                    next.cy = td.orig.cy + dy;
+                  } else if (td.mode === 'rotate') {
+                    const ang = Math.atan2(cur.y - td.orig.cy, cur.x - td.orig.cx);
+                    let rot = td.orig.rotation + (ang - td.startAngle);
+                    if (ev.shiftKey) {
+                      const step = Math.PI / 12; // 15° snap
+                      rot = Math.round(rot / step) * step;
+                    }
+                    next.rotation = rot;
+                  } else {
+                    // Project pointer delta into the box's rotated local frame for natural scaling!
+                    const cos = Math.cos(-td.orig.rotation);
+                    const sin = Math.sin(-td.orig.rotation);
+                    const ldx = dx * cos - dy * sin;
+                    const ldy = dx * sin + dy * cos;
+                    const sxDir = td.mode.includes('e') ? 1 : td.mode.includes('w') ? -1 : 0;
+                    const syDir = td.mode.includes('s') ? 1 : td.mode.includes('n') ? -1 : 0;
+
+                    let newW = Math.max(12, td.orig.width + sxDir * ldx * 2);
+                    let newH = Math.max(12, td.orig.height + syDir * ldy * 2);
+                    if (ev.shiftKey && sxDir !== 0 && syDir !== 0) {
+                      const ratio = td.orig.width / Math.max(1, td.orig.height);
+                      newH = Math.max(12, newW / ratio);
+                    }
+                    next.width = newW;
+                    next.height = newH;
+                  }
+
+                  transformSessionRef.current = next;
+                  setTransformSession(next);
+                  renderTransformLive(next);
+                };
+
+                const onUp = () => {
+                  transformDragRef.current = null;
+                  window.removeEventListener('pointermove', onMove);
+                  window.removeEventListener('pointerup', onUp);
+                };
+
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+              };
+
+              const handleSize = 10 * inv;
+              const handles: {
+                mode: 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
+                left: string;
+                top: string;
+                cursor: string;
+              }[] = [
+                { mode: 'nw', left: '0%', top: '0%', cursor: 'nwse-resize' },
+                { mode: 'n', left: '50%', top: '0%', cursor: 'ns-resize' },
+                { mode: 'ne', left: '100%', top: '0%', cursor: 'nesw-resize' },
+                { mode: 'e', left: '100%', top: '50%', cursor: 'ew-resize' },
+                { mode: 'se', left: '100%', top: '100%', cursor: 'nwse-resize' },
+                { mode: 's', left: '50%', top: '100%', cursor: 'ns-resize' },
+                { mode: 'sw', left: '0%', top: '100%', cursor: 'nesw-resize' },
+                { mode: 'w', left: '0%', top: '50%', cursor: 'ew-resize' },
+              ];
+
+              return (
+                <div
+                  onPointerDown={(e) => beginHandle('move', e)}
+                  className="absolute pointer-events-auto cursor-move"
+                  style={{
+                    left: s.cx - s.width / 2,
+                    top: s.cy - s.height / 2,
+                    width: s.width,
+                    height: s.height,
+                    transform: `rotate(${s.rotation}rad)`,
+                    boxShadow: `0 0 0 ${1.5 * inv}px var(--accent)`,
+                    background: 'rgba(229, 115, 153, 0.04)',
+                  }}
+                >
+                  {/* Rotation Lollipop Handle */}
+                  <div
+                    className="absolute left-1/2 -translate-x-1/2 flex flex-col items-center pointer-events-auto"
+                    style={{ bottom: '100%' }}
+                  >
+                    <div
+                      onPointerDown={(e) => beginHandle('rotate', e)}
+                      className="rounded-full border-2 shadow-md cursor-grab active:cursor-grabbing"
+                      style={{
+                        width: 12 * inv,
+                        height: 12 * inv,
+                        background: '#FFFFFF',
+                        borderColor: 'var(--accent)',
+                      }}
+                      title="Drag to rotate (Hold Shift for 15° snap)"
+                    />
+                    <div
+                      style={{
+                        width: 1.5 * inv,
+                        height: 18 * inv,
+                        background: 'var(--accent)',
+                      }}
+                    />
+                  </div>
+
+                  {/* 8 Corner & Edge Scale Handles */}
+                  {handles.map((h) => (
+                    <div
+                      key={h.mode}
+                      onPointerDown={(e) => beginHandle(h.mode, e)}
+                      className="absolute rounded-sm border-2 shadow-sm pointer-events-auto"
+                      style={{
+                        left: h.left,
+                        top: h.top,
+                        width: handleSize,
+                        height: handleSize,
+                        transform: 'translate(-50%, -50%)',
+                        background: '#FFFFFF',
+                        borderColor: 'var(--accent)',
+                        cursor: h.cursor,
+                      }}
+                      title="Drag to scale (Hold Shift to lock aspect ratio)"
+                    />
+                  ))}
+                </div>
+              );
+            })()}
+          </div>
+        )}
+
         {/* Multi-Select Marquee Box */}
         {marquee && (
           <div
@@ -2583,6 +3125,59 @@ export const InfiniteCanvas: React.FC = () => {
         >
           ⇄ Canvas Flipped (F)
         </button>
+      )}
+
+      {/* Floating CSP Free Transform Action Bar */}
+      {transformSession && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-15 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-1.5 shadow-xl border"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="text-[11px] font-bold px-1" style={{ color: 'var(--accent)' }}>
+            Transform
+          </span>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'flipX' }))}
+            className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            ⇄ Flip H
+          </button>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'flipY' }))}
+            className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            ⇅ Flip V
+          </button>
+          <button
+            type="button"
+            onClick={() => window.dispatchEvent(new CustomEvent('sparkie-transform', { detail: 'reset' }))}
+            className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            ↺ Reset
+          </button>
+          <button
+            type="button"
+            onClick={cancelTransformSession}
+            className="px-2.5 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            onClick={commitTransformSession}
+            className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white hover:opacity-90"
+            style={{ background: 'var(--accent)' }}
+          >
+            Apply ↵
+          </button>
+        </div>
       )}
 
       {/* CSP Floating Selection Launcher Bar (shows when Lasso is active or a Selection exists!) */}
