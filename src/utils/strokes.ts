@@ -1017,6 +1017,8 @@ export function renderStroke(
 
   if (isEraser) {
     ctx.globalCompositeOperation = 'destination-out';
+  } else if (stroke.alphaLocked) {
+    ctx.globalCompositeOperation = 'source-atop';
   }
 
   const startTaperAmt = stroke.startTaper ?? 0.2;

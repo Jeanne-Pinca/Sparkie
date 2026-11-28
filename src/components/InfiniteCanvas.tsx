@@ -348,17 +348,19 @@ export const InfiniteCanvas: React.FC = () => {
 
   const renderGroups = useMemo(() => {
     type Group =
-      | { kind: 'layer'; layerId: string; z: number; opacity: number }
+      | { kind: 'layer'; layerId: string; z: number; opacity: number; blendMode: string }
       | { kind: 'items'; key: string; z: number; items: CanvasItem[] };
     const groups: Group[] = [];
     for (const row of flattenedRenderTree) {
       if (!row.effectiveVisible || row.effectiveOpacity <= 0) continue;
       if (row.kind === 'layer') {
+        const bm = (row.data as { blendMode?: string }).blendMode ?? 'normal';
         groups.push({
           kind: 'layer',
           layerId: row.id,
           z: row.effectiveZ,
           opacity: row.effectiveOpacity,
+          blendMode: bm === 'lighter' ? 'plus-lighter' : bm,
         });
       } else if (row.kind === 'item') {
         const prev = groups[groups.length - 1];
@@ -394,9 +396,15 @@ export const InfiniteCanvas: React.FC = () => {
     fCtx.setTransform(1, 0, 0, 1, 0, 0);
     fCtx.clearRect(0, 0, front.width, front.height);
 
+    let lastBaseLayerCache: HTMLCanvasElement | null = null;
     for (const row of flattenedRenderTree) {
       if (row.kind !== 'layer') continue;
+      const layerData = row.data as {
+        blendMode?: string;
+        clippedToBelow?: boolean;
+      };
       const domCanvas = layerDomRefs.current.get(row.id);
+      const lc = layerCacheRef.current.get(row.id);
       if (domCanvas) {
         if (domCanvas.width !== front.width || domCanvas.height !== front.height) {
           domCanvas.width = front.width;
@@ -410,28 +418,35 @@ export const InfiniteCanvas: React.FC = () => {
         if (dCtx) {
           dCtx.setTransform(1, 0, 0, 1, 0, 0);
           dCtx.clearRect(0, 0, domCanvas.width, domCanvas.height);
-          if (row.effectiveVisible && row.effectiveOpacity > 0) {
-            const lc = layerCacheRef.current.get(row.id);
-            if (lc) {
-              dCtx.save();
-              dCtx.globalAlpha = row.effectiveOpacity;
-              dCtx.drawImage(lc, 0, 0);
-              dCtx.restore();
+          if (row.effectiveVisible && row.effectiveOpacity > 0 && lc) {
+            dCtx.save();
+            dCtx.globalAlpha = row.effectiveOpacity;
+            dCtx.drawImage(lc, 0, 0);
+            if (layerData.clippedToBelow && lastBaseLayerCache) {
+              dCtx.globalAlpha = 1;
+              dCtx.globalCompositeOperation = 'destination-in';
+              dCtx.drawImage(lastBaseLayerCache, 0, 0);
             }
+            dCtx.restore();
           }
         }
         // Atomic double-buffer swap: reset GPU transform at the exact microtask new content is blitted!
         domCanvas.style.transform = '';
       }
 
-      if (!row.effectiveVisible || row.effectiveOpacity <= 0) continue;
-      const lc = layerCacheRef.current.get(row.id);
-      if (!lc) continue;
+      if (!row.effectiveVisible || row.effectiveOpacity <= 0 || !lc) continue;
       fCtx.save();
       fCtx.setTransform(1, 0, 0, 1, 0, 0);
       fCtx.globalAlpha = row.effectiveOpacity;
-      fCtx.drawImage(lc, 0, 0);
+      const bm = layerData.blendMode ?? 'normal';
+      fCtx.globalCompositeOperation =
+        bm === 'normal' ? 'source-over' : (bm as GlobalCompositeOperation);
+      fCtx.drawImage(domCanvas ?? lc, 0, 0);
       fCtx.restore();
+
+      if (!layerData.clippedToBelow) {
+        lastBaseLayerCache = lc;
+      }
     }
   }, [flattenedRenderTree]);
 
@@ -1907,9 +1922,13 @@ export const InfiniteCanvas: React.FC = () => {
       }
 
       const stSnap = useCanvasStore.getState();
+      const targetLayerMeta = useCanvasStore
+        .getState()
+        .layers.find((l) => l.id === strokeLayerId);
       activeStrokeRef.current = {
         id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         layerId: strokeLayerId,
+        alphaLocked: Boolean(targetLayerMeta?.alphaLock),
         brush: tool,
         color: brushColor,
         size: brushSize,
@@ -2385,6 +2404,27 @@ export const InfiniteCanvas: React.FC = () => {
             lCtx.globalCompositeOperation = 'source-in';
             lCtx.fillStyle = stroke.color;
             lCtx.fillRect(0, 0, live.width, live.height);
+            // Live Alpha Lock / Clipping Mask preview!
+            if (stroke.alphaLocked) {
+              const lcMask = layerCacheRef.current.get(stroke.layerId ?? activeLayerId);
+              if (lcMask) {
+                lCtx.globalCompositeOperation = 'destination-in';
+                lCtx.drawImage(lcMask, 0, 0);
+              }
+            } else if (activeLayerObj?.clippedToBelow) {
+              let baseCache: HTMLCanvasElement | null = null;
+              for (const r of flattenedRenderTree) {
+                if (r.kind !== 'layer') continue;
+                if (r.id === (stroke.layerId ?? activeLayerId)) break;
+                if (!(r.data as { clippedToBelow?: boolean }).clippedToBelow && r.effectiveVisible) {
+                  baseCache = layerCacheRef.current.get(r.id) ?? null;
+                }
+              }
+              if (baseCache) {
+                lCtx.globalCompositeOperation = 'destination-in';
+                lCtx.drawImage(baseCache, 0, 0);
+              }
+            }
             lCtx.restore();
           }
         }
@@ -2471,6 +2511,28 @@ export const InfiniteCanvas: React.FC = () => {
             }
           }
           ctx.restore();
+          // Live Alpha Lock / Clipping Mask preview for Ballpoint, Pencil, Dense Sketch & Oil!
+          if (stroke.alphaLocked || activeLayerObj?.clippedToBelow) {
+            let maskCanvas: HTMLCanvasElement | null = null;
+            if (stroke.alphaLocked) {
+              maskCanvas = layerCacheRef.current.get(stroke.layerId ?? activeLayerId) ?? null;
+            } else if (activeLayerObj?.clippedToBelow) {
+              for (const r of flattenedRenderTree) {
+                if (r.kind !== 'layer') continue;
+                if (r.id === (stroke.layerId ?? activeLayerId)) break;
+                if (!(r.data as { clippedToBelow?: boolean }).clippedToBelow && r.effectiveVisible) {
+                  maskCanvas = layerCacheRef.current.get(r.id) ?? null;
+                }
+              }
+            }
+            if (maskCanvas) {
+              ctx.save();
+              ctx.setTransform(1, 0, 0, 1, 0, 0);
+              ctx.globalCompositeOperation = 'destination-in';
+              ctx.drawImage(maskCanvas, 0, 0);
+              ctx.restore();
+            }
+          }
         }
       } else {
         // Highlighter & Dotted: draw ONLY the 1 active stroke on liveCanvas!
@@ -2671,11 +2733,16 @@ export const InfiniteCanvas: React.FC = () => {
             layerUndoCacheRef.current.set(prevSnapKey, preCopy);
           }
 
-          // 2) Blit finished stroke synchronously into layer cache
+          // 2) Blit finished stroke synchronously into layer cache (respecting Alpha Lock via source-atop!)
           const lCtx = lc.getContext('2d');
           if (lCtx) {
+            lCtx.save();
             lCtx.setTransform(1, 0, 0, 1, 0, 0);
+            if (finished.alphaLocked) {
+              lCtx.globalCompositeOperation = 'source-atop';
+            }
             lCtx.drawImage(live, 0, 0);
+            lCtx.restore();
           }
           compositeVisibleLayers();
           clearLiveCanvas();
@@ -2848,6 +2915,7 @@ export const InfiniteCanvas: React.FC = () => {
                   top: `-${canvasRectRef.current.offsetY}px`,
                   width: `${canvasRectRef.current.overscanW}px`,
                   height: `${canvasRectRef.current.overscanH}px`,
+                  mixBlendMode: group.blendMode as React.CSSProperties['mixBlendMode'],
                 }}
               />
             );
@@ -3107,6 +3175,10 @@ export const InfiniteCanvas: React.FC = () => {
             top: `-${canvasRectRef.current.offsetY}px`,
             width: `${canvasRectRef.current.overscanW}px`,
             height: `${canvasRectRef.current.overscanH}px`,
+            mixBlendMode: (() => {
+              const bm = (activeLayerRow?.data as { blendMode?: string } | undefined)?.blendMode ?? 'normal';
+              return (bm === 'lighter' ? 'plus-lighter' : bm) as React.CSSProperties['mixBlendMode'];
+            })(),
           }}
         />
 

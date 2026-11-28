@@ -40,6 +40,7 @@ import type {
   ImageItem,
   LassoMode,
   Layer,
+  LayerBlendMode,
   LayerFolder,
   LiquifyMode,
   NoteItem,
@@ -301,6 +302,9 @@ interface CanvasState {
   toggleLayerVisibility: (id: string) => void;
   toggleLayerLock: (id: string) => void;
   setLayerOpacity: (id: string, opacity: number) => void;
+  setLayerBlendMode: (id: string, blendMode: LayerBlendMode) => void;
+  toggleLayerAlphaLock: (id: string) => void;
+  toggleLayerClipBelow: (id: string) => void;
   renameLayer: (id: string, name: string) => void;
   moveLayer: (id: string, dir: 'up' | 'down') => void;
   reorderStackEntry: (
@@ -2307,6 +2311,33 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }));
     scheduleSave(get);
     state.showToast(`Cleared "${layer?.name ?? 'Active Layer'}" (Ctrl+Z to undo)`);
+  },
+
+  setLayerBlendMode: (id, blendMode) => {
+    set((s) => ({
+      layers: s.layers.map((l) => (l.id === id ? { ...l, blendMode } : l)),
+    }));
+    scheduleSave(get);
+  },
+
+  toggleLayerAlphaLock: (id) => {
+    const cur = get().layers.find((l) => l.id === id);
+    const next = !cur?.alphaLock;
+    set((s) => ({
+      layers: s.layers.map((l) => (l.id === id ? { ...l, alphaLock: next } : l)),
+    }));
+    scheduleSave(get);
+    get().showToast(next ? 'Alpha Lock ON (paint stays inside strokes)' : 'Alpha Lock OFF');
+  },
+
+  toggleLayerClipBelow: (id) => {
+    const cur = get().layers.find((l) => l.id === id);
+    const next = !cur?.clippedToBelow;
+    set((s) => ({
+      layers: s.layers.map((l) => (l.id === id ? { ...l, clippedToBelow: next } : l)),
+    }));
+    scheduleSave(get);
+    get().showToast(next ? 'Clipped to Layer Below ✦' : 'Unclipped layer');
   },
 
   deleteLayer: (id) => {

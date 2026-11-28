@@ -155,6 +155,16 @@ export interface SparkieProjectFile {
   showDotGrid?: boolean;
 }
 
+export type LayerBlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'lighter'
+  | 'soft-light'
+  | 'darken'
+  | 'lighten';
+
 export interface Layer {
   id: string;
   name: string;
@@ -166,6 +176,12 @@ export interface Layer {
   order?: number;
   /** Optional Artboard Frame ID: clips this sketch layer to the frame & moves with it */
   frameId?: string | null;
+  /** CSP-style layer blend mode (Normal, Multiply, Screen, Overlay, Add/Glow, etc.) */
+  blendMode?: LayerBlendMode;
+  /** Lock transparent pixels on this sketch layer (Alpha Lock) */
+  alphaLock?: boolean;
+  /** Clip this sketch layer to the non-clipped sketch layer directly below it */
+  clippedToBelow?: boolean;
 }
 
 export interface BaseCanvasItem {
@@ -297,6 +313,8 @@ export interface StrokeItem {
   stamp?: PixelStampData;
   /** True when drawn with a real pressure-sensitive stylus (XP-Pen / Windows Ink / Apple Pencil) */
   isPen?: boolean;
+  /** True when drawn with Alpha Lock enabled (composites via source-atop) */
+  alphaLocked?: boolean;
   /** True for Precise Eraser or CSP 'C' Transparent-Color Pen (erases via destination-out) */
   isEraser?: boolean;
 }

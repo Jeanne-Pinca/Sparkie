@@ -3,12 +3,14 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  CornerDownRight,
   Eye,
   EyeOff,
   Folder,
   FolderOpen,
   FolderPlus,
   Frame,
+  Grid2x2,
   Image as ImageIcon,
   Layers,
   Lock,
@@ -33,7 +35,18 @@ import {
   type LayerNodeKind,
   type LayerNodeRef,
 } from '../utils/layerTree';
-import type { CanvasItem, Layer, LayerFolder } from '../types/canvas';
+import type { CanvasItem, Layer, LayerBlendMode, LayerFolder } from '../types/canvas';
+
+const BLEND_MODE_OPTIONS: { id: LayerBlendMode; label: string; short: string }[] = [
+  { id: 'normal', label: 'Normal', short: '' },
+  { id: 'multiply', label: 'Multiply', short: 'Mul' },
+  { id: 'screen', label: 'Screen', short: 'Scr' },
+  { id: 'overlay', label: 'Overlay', short: 'Ovl' },
+  { id: 'lighter', label: 'Add (Glow)', short: 'Add' },
+  { id: 'soft-light', label: 'Soft Light', short: 'Soft' },
+  { id: 'darken', label: 'Darken', short: 'Drk' },
+  { id: 'lighten', label: 'Lighten', short: 'Lgt' },
+];
 
 function getItemLabel(item: CanvasItem): string {
   switch (item.type) {
@@ -112,6 +125,9 @@ export const LayersPanel: React.FC = () => {
   const toggleFolderLock = useCanvasStore((s) => s.toggleFolderLock);
   const toggleItemLock = useCanvasStore((s) => s.toggleItemLock);
   const setLayerOpacity = useCanvasStore((s) => s.setLayerOpacity);
+  const setLayerBlendMode = useCanvasStore((s) => s.setLayerBlendMode);
+  const toggleLayerAlphaLock = useCanvasStore((s) => s.toggleLayerAlphaLock);
+  const toggleLayerClipBelow = useCanvasStore((s) => s.toggleLayerClipBelow);
   const setFolderOpacity = useCanvasStore((s) => s.setFolderOpacity);
   const setItemOpacity = useCanvasStore((s) => s.setItemOpacity);
   const renameLayer = useCanvasStore((s) => s.renameLayer);
@@ -428,12 +444,66 @@ export const LayersPanel: React.FC = () => {
         </div>
       </div>
 
-      {/* Shared CSP-style Opacity Slider for Selected Layer / Folder / Item */}
+      {/* Shared CSP-style Blend Mode, Clip, Alpha Lock & Opacity Controls */}
       {primarySelectedRow && (
         <div
-          className="px-2.5 py-1.5 rounded-xl border flex flex-col gap-1 shrink-0"
+          className="px-2.5 py-2 rounded-xl border flex flex-col gap-1.5 shrink-0"
           style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
         >
+          {primarySelectedRow.kind === 'layer' && (() => {
+            const selLayer = primarySelectedRow.data as Layer;
+            return (
+              <div className="flex items-center gap-1">
+                <select
+                  value={selLayer.blendMode ?? 'normal'}
+                  onChange={(e) =>
+                    setLayerBlendMode(selLayer.id, e.target.value as LayerBlendMode)
+                  }
+                  className="flex-1 min-w-0 px-1.5 py-1 rounded-lg border text-[10px] font-semibold outline-none cursor-pointer"
+                  style={{
+                    background: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-main)',
+                  }}
+                  title="Layer Blend Mode"
+                >
+                  {BLEND_MODE_OPTIONS.map((bm) => (
+                    <option key={bm.id} value={bm.id}>
+                      {bm.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => toggleLayerClipBelow(selLayer.id)}
+                  className="px-1.5 py-1 rounded-lg border text-[9px] font-bold flex items-center gap-0.5 shrink-0 transition-all"
+                  style={{
+                    background: selLayer.clippedToBelow ? 'var(--accent)' : 'var(--bg-surface)',
+                    borderColor: selLayer.clippedToBelow ? 'var(--accent)' : 'var(--border-subtle)',
+                    color: selLayer.clippedToBelow ? '#FFFFFF' : 'var(--text-muted)',
+                  }}
+                  title="Clip to Layer Below (Mask to layer underneath)"
+                >
+                  <CornerDownRight size={10} />
+                  <span>Clip</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleLayerAlphaLock(selLayer.id)}
+                  className="px-1.5 py-1 rounded-lg border text-[9px] font-bold flex items-center gap-0.5 shrink-0 transition-all"
+                  style={{
+                    background: selLayer.alphaLock ? 'var(--accent)' : 'var(--bg-surface)',
+                    borderColor: selLayer.alphaLock ? 'var(--accent)' : 'var(--border-subtle)',
+                    color: selLayer.alphaLock ? '#FFFFFF' : 'var(--text-muted)',
+                  }}
+                  title="Alpha Lock (Lock transparent pixels on this layer)"
+                >
+                  <Grid2x2 size={10} />
+                  <span>Alpha</span>
+                </button>
+              </div>
+            );
+          })()}
           <div className="flex items-center justify-between text-[10px]">
             <span className="truncate max-w-[145px] font-medium" style={{ color: 'var(--text-muted)' }}>
               {getRowLabel(primarySelectedRow)}
@@ -609,6 +679,17 @@ export const LayersPanel: React.FC = () => {
                 </button>
               )}
 
+              {/* Clipped to Layer Below CSP indicator arrow */}
+              {row.kind === 'layer' && (row.data as Layer).clippedToBelow && (
+                <span
+                  className="shrink-0 flex items-center"
+                  style={{ color: '#E5486D' }}
+                  title="Clipped to Layer Below"
+                >
+                  <CornerDownRight size={11} />
+                </span>
+              )}
+
               {/* Row Kind Icon */}
               <span
                 className="shrink-0"
@@ -699,6 +780,29 @@ export const LayersPanel: React.FC = () => {
                   Clip
                 </span>
               )}
+
+              {/* Alpha Lock & Blend Mode badges on Sketch Layers */}
+              {row.kind === 'layer' && (row.data as Layer).alphaLock && (
+                <span
+                  className="text-[8px] font-bold px-1 py-0.5 rounded shrink-0 flex items-center gap-0.5"
+                  style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                  title="Alpha Lock ON"
+                >
+                  <Grid2x2 size={8} />
+                </span>
+              )}
+              {row.kind === 'layer' &&
+                (row.data as Layer).blendMode &&
+                (row.data as Layer).blendMode !== 'normal' && (
+                  <span
+                    className="text-[8px] font-bold px-1 py-0.5 rounded shrink-0"
+                    style={{ background: 'var(--bg-canvas)', color: 'var(--accent)' }}
+                    title={`Blend Mode: ${(row.data as Layer).blendMode}`}
+                  >
+                    {BLEND_MODE_OPTIONS.find((b) => b.id === (row.data as Layer).blendMode)?.short ||
+                      (row.data as Layer).blendMode}
+                  </span>
+                )}
 
               {/* Subtle Opacity Pill when < 100% */}
               {ownOpacity < 0.995 && (

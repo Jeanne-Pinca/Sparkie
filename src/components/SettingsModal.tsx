@@ -137,7 +137,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
             <div className="min-w-0">
               <h2 className="text-xs font-bold leading-tight truncate">Studio Settings</h2>
               <p className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-                Sparkie Studio
+                Sparkie v0.2.4
               </p>
             </div>
           </div>
@@ -160,6 +160,26 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
               </button>
             );
           })}
+
+          <div className="mt-auto pt-3 border-t flex flex-col gap-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="flex items-center justify-between px-1 text-[10px]">
+              <span style={{ color: 'var(--text-muted)' }}>Version</span>
+              <span className="font-mono font-bold" style={{ color: 'var(--accent)' }}>v0.2.4</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => window.dispatchEvent(new CustomEvent('sparkie-check-updates'))}
+              className="w-full py-1.5 px-2 rounded-xl border text-[10px] font-semibold flex items-center justify-center gap-1 hover:opacity-85 transition-opacity"
+              style={{
+                background: 'var(--bg-canvas)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-main)',
+              }}
+            >
+              <Sparkles size={11} style={{ color: 'var(--accent)' }} />
+              <span>Check for Updates</span>
+            </button>
+          </div>
         </aside>
 
         {/* Right Content Area */}

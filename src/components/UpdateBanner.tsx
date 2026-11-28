@@ -20,25 +20,40 @@ export const UpdateBanner: React.FC = () => {
     if (!isTauriRuntime()) return;
     let cancelled = false;
 
-    const timer = setTimeout(() => {
-      void (async () => {
-        try {
-          const { check } = await import('@tauri-apps/plugin-updater');
-          const res = await check();
-          if (!cancelled && res) {
-            setUpdate(res as unknown as AvailableUpdate);
-          }
-        } catch {
-          // Silently ignore when offline or before first GitHub release is published
+    const runCheck = async (manual = false) => {
+      try {
+        if (manual) showToast('Checking for Sparkie updates...');
+        const { check } = await import('@tauri-apps/plugin-updater');
+        const res = await check();
+        if (cancelled) return;
+        if (res) {
+          setDismissed(false);
+          setUpdate(res as unknown as AvailableUpdate);
+        } else if (manual) {
+          showToast('Sparkie is up to date ✦');
         }
-      })();
+      } catch {
+        if (manual && !cancelled) {
+          showToast('Could not check for updates right now');
+        }
+      }
+    };
+
+    const timer = setTimeout(() => {
+      void runCheck(false);
     }, 3500);
+
+    const onManualCheck = () => {
+      void runCheck(true);
+    };
+    window.addEventListener('sparkie-check-updates', onManualCheck);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      window.removeEventListener('sparkie-check-updates', onManualCheck);
     };
-  }, []);
+  }, [showToast]);
 
   if (!update || dismissed) return null;
 

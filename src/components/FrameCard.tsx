@@ -229,30 +229,46 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
         ctx.restore();
       }
 
-      // 3. Render visible sketch layers clipped to the frame
+      // 3. Render visible sketch layers clipped to the frame (with Blend Modes & Clipping Masks!)
       const visibleLayers = [...state.layers]
         .filter((l) => l.visible)
         .sort((a, b) => (a.zIndex ?? 0) - (b.zIndex ?? 0));
 
+      let lastBaseLayerCanvas: HTMLCanvasElement | null = null;
       for (const layer of visibleLayers) {
         const layerStrokes = state.strokes.filter((st) => (st.layerId ?? 'layer-1') === layer.id);
-        if (layerStrokes.length === 0) continue;
-
         const lCanvas = document.createElement('canvas');
         lCanvas.width = outW;
         lCanvas.height = outH;
         const lCtx = lCanvas.getContext('2d');
         if (!lCtx) continue;
-        lCtx.scale(scale, scale);
-        lCtx.translate(-item.x, -item.y);
-        for (const st of layerStrokes) {
-          renderStroke(lCtx, st);
+        if (layerStrokes.length > 0) {
+          lCtx.save();
+          lCtx.scale(scale, scale);
+          lCtx.translate(-item.x, -item.y);
+          for (const st of layerStrokes) {
+            renderStroke(lCtx, st);
+          }
+          lCtx.restore();
         }
-        ctx.save();
-        ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.globalAlpha = layer.opacity ?? 1;
-        ctx.drawImage(lCanvas, 0, 0);
-        ctx.restore();
+        if (layer.clippedToBelow && lastBaseLayerCanvas) {
+          lCtx.save();
+          lCtx.setTransform(1, 0, 0, 1, 0, 0);
+          lCtx.globalCompositeOperation = 'destination-in';
+          lCtx.drawImage(lastBaseLayerCanvas, 0, 0);
+          lCtx.restore();
+        } else if (!layer.clippedToBelow) {
+          lastBaseLayerCanvas = lCanvas;
+        }
+        if (layerStrokes.length > 0) {
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.globalAlpha = layer.opacity ?? 1;
+          const bm = layer.blendMode ?? 'normal';
+          ctx.globalCompositeOperation = bm === 'normal' ? 'source-over' : bm;
+          ctx.drawImage(lCanvas, 0, 0);
+          ctx.restore();
+        }
       }
 
       ctx.restore();
