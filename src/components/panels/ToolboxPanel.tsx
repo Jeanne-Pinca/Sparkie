@@ -10,6 +10,7 @@ import {
   Lasso,
   MoreHorizontal,
   MousePointer2,
+  PaintBucket,
   Paintbrush,
   Palette,
   PenTool,
@@ -57,6 +58,12 @@ const DRAW_TOOLS: ToolDef[] = [
   },
   { id: 'highlighter', label: 'Highlight', icon: <Highlighter size={14} />, hint: 'Highlighter' },
   { id: 'dotted', label: 'Dotted', icon: <MoreHorizontal size={14} />, hint: 'Dotted Pen' },
+  {
+    id: 'bucket',
+    label: 'Fill',
+    icon: <PaintBucket size={14} />,
+    hint: 'CSP Paint Bucket (Flood Fill with Refer Other Layers)',
+  },
   {
     id: 'liquify',
     label: 'Liquify',

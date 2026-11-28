@@ -64,11 +64,14 @@ export type LassoMode = 'replace' | 'add' | 'subtract';
 
 export type LiquifyMode = 'push' | 'expand' | 'pinch';
 
+export type SymmetryAxis = 'off' | 'vertical' | 'horizontal';
+
 export type ToolType =
   | 'select'
   | 'hand'
   | 'lasso'
   | 'transform'
+  | 'bucket'
   | 'liquify'
   | 'frame'
   | 'note'

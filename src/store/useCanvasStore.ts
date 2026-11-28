@@ -52,6 +52,7 @@ import type {
   StrokeItem,
   StudioFolder,
   SwatchItem,
+  SymmetryAxis,
   TextItem,
   ThemeName,
   ToolPropId,
@@ -136,7 +137,13 @@ interface CanvasState {
   liquifySize: number;
   liquifyStrength: number;
   liquifyOpacity: number;
+  bucketTolerance: number;
+  bucketReferOtherLayers: boolean;
+  bucketExpand: number;
+  symmetryAxis: SymmetryAxis;
+  symmetryPos: { x: number; y: number } | null;
   canvasFlippedX: boolean;
+  canvasRotation: number;
   selectionRegion: SelectionRegion;
   stabilization: number;
   pressureCurve: [number, number, number, number];
@@ -203,7 +210,14 @@ interface CanvasState {
   setLiquifySize: (size: number) => void;
   setLiquifyStrength: (strength: number) => void;
   setLiquifyOpacity: (opacity: number) => void;
+  setBucketTolerance: (tolerance: number) => void;
+  toggleBucketReferOtherLayers: () => void;
+  setBucketExpand: (expand: number) => void;
+  setSymmetryAxis: (axis: SymmetryAxis) => void;
+  setSymmetryPos: (pos: { x: number; y: number } | null) => void;
   toggleCanvasFlip: () => void;
+  setCanvasRotation: (deg: number) => void;
+  resetCanvasRotation: () => void;
   commitLiquifyRegion: (cutRegion: SelectionRegion, stamp: PixelStampData) => string;
   patchStrokeStampUrl: (strokeId: string, dataUrl: string) => void;
   applyLassoPolygon: (points: [number, number][], modeOverride?: LassoMode) => void;
@@ -263,6 +277,12 @@ interface CanvasState {
   addNote: (x: number, y: number) => void;
   addText: (x: number, y: number) => void;
   addPalette: (x: number, y: number) => void;
+  addPaletteWithSwatches: (
+    x: number,
+    y: number,
+    title: string,
+    swatches: { hex: string; label: string }[]
+  ) => void;
   addFrame: (
     x: number,
     y: number,
@@ -672,7 +692,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   liquifySize: 56,
   liquifyStrength: 0.55,
   liquifyOpacity: 1,
+  bucketTolerance: 32,
+  bucketReferOtherLayers: true,
+  bucketExpand: 1,
+  symmetryAxis: 'off',
+  symmetryPos: null,
   canvasFlippedX: false,
+  canvasRotation: 0,
   selectionRegion: [],
   stabilization: 25,
   pressureCurve: [0.25, 0.35, 0.75, 0.85],
@@ -1454,10 +1480,44 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({ liquifyStrength: Math.min(1, Math.max(0.08, liquifyStrength)) }),
   setLiquifyOpacity: (liquifyOpacity) =>
     set({ liquifyOpacity: Math.min(1, Math.max(0.1, liquifyOpacity)) }),
+  setBucketTolerance: (bucketTolerance) =>
+    set({ bucketTolerance: Math.min(100, Math.max(0, Math.round(bucketTolerance))) }),
+  toggleBucketReferOtherLayers: () =>
+    set((s) => ({ bucketReferOtherLayers: !s.bucketReferOtherLayers })),
+  setBucketExpand: (bucketExpand) =>
+    set({ bucketExpand: Math.min(2, Math.max(0, Math.round(bucketExpand))) }),
+  setSymmetryAxis: (symmetryAxis) => {
+    const s = get();
+    if (symmetryAxis === 'off') {
+      set({ symmetryAxis: 'off' });
+      return;
+    }
+    const nextPos =
+      s.symmetryPos ?? {
+        x: Math.round(((typeof window !== 'undefined' ? window.innerWidth : 1200) / 2 - s.viewport.x) / s.viewport.zoom),
+        y: Math.round(((typeof window !== 'undefined' ? window.innerHeight : 800) / 2 - s.viewport.y) / s.viewport.zoom),
+      };
+    set({ symmetryAxis, symmetryPos: nextPos });
+    s.showToast(
+      symmetryAxis === 'vertical'
+        ? 'Vertical Symmetry Ruler ON (drag handle to move axis)'
+        : 'Horizontal Symmetry Ruler ON (drag handle to move axis)'
+    );
+  },
+  setSymmetryPos: (symmetryPos) => set({ symmetryPos }),
   toggleCanvasFlip: () => {
     const next = !get().canvasFlippedX;
     set({ canvasFlippedX: next });
     get().showToast(next ? 'Canvas Flipped Horizontally (F to restore)' : 'Canvas Unflipped');
+  },
+  setCanvasRotation: (deg) => {
+    const normalized = ((deg % 360) + 360) % 360;
+    const signed = normalized > 180 ? normalized - 360 : normalized;
+    set({ canvasRotation: Math.round(signed * 10) / 10 });
+  },
+  resetCanvasRotation: () => {
+    set({ canvasRotation: 0 });
+    get().showToast('Canvas rotation reset to 0°');
   },
   commitLiquifyRegion: (cutRegion, stamp) => {
     get().pushHistory();
@@ -1886,6 +1946,36 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         { id: uid(), hex: '#F4A261', label: 'Peach' },
         { id: uid(), hex: '#6D9DC5', label: 'Sky' },
       ],
+    };
+    set((s) => ({
+      folders: nextFolders,
+      items: [...s.items, newItem],
+      selectedIds: [newItem.id],
+      selectedLayerKeys: [nodeKey('item', newItem.id)],
+      tool: 'select',
+    }));
+    scheduleSave(get);
+  },
+
+  addPaletteWithSwatches: (x, y, title, swatches) => {
+    get().pushHistory();
+    const s0 = get();
+    const { folders: nextFolders, parentId } = ensureBoardItemsFolder(s0.folders, s0.layers, s0.items);
+    const order = getNextOrderInParent(s0.layers, nextFolders, s0.items, parentId);
+    const maxZ = s0.items.reduce((acc, item) => Math.max(acc, item.zIndex), 0);
+    const newItem: PaletteItem = {
+      id: uid(),
+      type: 'palette',
+      x,
+      y,
+      width: 244,
+      height: Math.max(220, 114 + swatches.length * 46),
+      zIndex: maxZ + 1,
+      parentId,
+      order,
+      opacity: 1,
+      title: title || 'Extracted Palette',
+      swatches: swatches.map((sw) => ({ id: uid(), hex: sw.hex.toUpperCase(), label: sw.label })),
     };
     set((s) => ({
       folders: nextFolders,

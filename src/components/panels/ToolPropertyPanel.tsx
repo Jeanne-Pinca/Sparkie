@@ -51,6 +51,8 @@ function getToolDisplayName(tool: string): string {
       return 'Lasso Selection';
     case 'transform':
       return 'Free Transform';
+    case 'bucket':
+      return 'Paint Bucket';
     case 'liquify':
       return 'Liquify';
     case 'select':
@@ -111,6 +113,10 @@ export const ToolPropertyPanel: React.FC = () => {
   const liquifySize = useCanvasStore((s) => s.liquifySize);
   const liquifyStrength = useCanvasStore((s) => s.liquifyStrength);
   const liquifyOpacity = useCanvasStore((s) => s.liquifyOpacity);
+  const bucketTolerance = useCanvasStore((s) => s.bucketTolerance);
+  const bucketReferOtherLayers = useCanvasStore((s) => s.bucketReferOtherLayers);
+  const bucketExpand = useCanvasStore((s) => s.bucketExpand);
+  const symmetryAxis = useCanvasStore((s) => s.symmetryAxis);
   const selectionRegion = useCanvasStore((s) => s.selectionRegion);
   const savedBrushPresets = useCanvasStore((s) => s.savedBrushPresets);
   const activeBrushPresetId = useCanvasStore((s) => s.activeBrushPresetId);
@@ -143,6 +149,10 @@ export const ToolPropertyPanel: React.FC = () => {
   const setLiquifySize = useCanvasStore((s) => s.setLiquifySize);
   const setLiquifyStrength = useCanvasStore((s) => s.setLiquifyStrength);
   const setLiquifyOpacity = useCanvasStore((s) => s.setLiquifyOpacity);
+  const setBucketTolerance = useCanvasStore((s) => s.setBucketTolerance);
+  const toggleBucketReferOtherLayers = useCanvasStore((s) => s.toggleBucketReferOtherLayers);
+  const setBucketExpand = useCanvasStore((s) => s.setBucketExpand);
+  const setSymmetryAxis = useCanvasStore((s) => s.setSymmetryAxis);
   const fillSelection = useCanvasStore((s) => s.fillSelection);
   const eraseSelection = useCanvasStore((s) => s.eraseSelection);
   const clearSelection = useCanvasStore((s) => s.clearSelection);
@@ -361,6 +371,79 @@ export const ToolPropertyPanel: React.FC = () => {
 
           <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
             Hold <b>Shift</b> to add • <b>Ctrl + Drag</b> to move pixels • <b>Backspace</b> to erase • <b>Ctrl+D</b> to deselect.
+          </p>
+        </div>
+      )}
+
+      {/* CSP Paint Bucket (Flood Fill) Controls */}
+      {tool === 'bucket' && (
+        <div className="flex flex-col gap-2">
+          <label
+            className="flex items-center justify-between p-2 rounded-xl border cursor-pointer"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div>
+              <div className="text-[10px] font-bold">Refer Other Layers</div>
+              <div className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                Fill flat colors underneath lineart
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={bucketReferOtherLayers}
+              onChange={toggleBucketReferOtherLayers}
+              className="w-3.5 h-3.5 accent-[var(--accent)]"
+            />
+          </label>
+
+          <div className="flex flex-col gap-0.5">
+            <div className="flex justify-between text-[10px]">
+              <span style={{ color: 'var(--text-muted)' }}>Tolerance</span>
+              <span className="font-mono font-semibold">{bucketTolerance}%</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              value={bucketTolerance}
+              onChange={(e) => setBucketTolerance(Number(e.target.value))}
+              className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+            />
+          </div>
+
+          <div className="flex flex-col gap-0.5">
+            <div className="flex justify-between text-[10px]">
+              <span style={{ color: 'var(--text-muted)' }}>Area Scaling (Close Halos)</span>
+              <span className="font-mono font-semibold">+{bucketExpand}px</span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={2}
+              step={1}
+              value={bucketExpand}
+              onChange={(e) => setBucketExpand(Number(e.target.value))}
+              className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+            />
+          </div>
+
+          <div className="flex flex-col gap-0.5">
+            <div className="flex justify-between text-[10px]">
+              <span style={{ color: 'var(--text-muted)' }}>Fill Opacity</span>
+              <span className="font-mono font-semibold">{Math.round(brushOpacity * 100)}%</span>
+            </div>
+            <input
+              type="range"
+              min={5}
+              max={100}
+              value={Math.round(brushOpacity * 100)}
+              onChange={(e) => setBrushOpacity(Number(e.target.value) / 100)}
+              className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+            />
+          </div>
+
+          <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            Click inside any closed area on the canvas to flood-fill cleanly on the active sketch layer.
           </p>
         </div>
       )}
@@ -721,6 +804,38 @@ export const ToolPropertyPanel: React.FC = () => {
             </div>
           )}
 
+          {/* Symmetry Mirror Ruler Quick Switcher */}
+          <div className="flex flex-col gap-1 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+            <span className="text-[9px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+              Symmetry Ruler
+            </span>
+            <div
+              className="grid grid-cols-3 gap-1 p-0.5 rounded-xl border"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              {(
+                [
+                  { id: 'off', label: 'Off' },
+                  { id: 'vertical', label: '│ Vert' },
+                  { id: 'horizontal', label: '─ Horiz' },
+                ] as const
+              ).map((ax) => (
+                <button
+                  key={ax.id}
+                  type="button"
+                  onClick={() => setSymmetryAxis(ax.id)}
+                  className="py-1 rounded-lg text-[10px] font-semibold transition-all"
+                  style={{
+                    background: symmetryAxis === ax.id ? 'var(--accent)' : 'transparent',
+                    color: symmetryAxis === ax.id ? '#FFFFFF' : 'var(--text-muted)',
+                  }}
+                >
+                  {ax.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           {/* Collapsible CSP Pen Pressure Curve */}
           {isBrush && (
             <div className="pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1029,7 +1144,8 @@ export const ToolPropertyPanel: React.FC = () => {
         tool !== 'lasso' &&
         tool !== 'liquify' &&
         tool !== 'frame' &&
-        tool !== 'transform' && (
+        tool !== 'transform' &&
+        tool !== 'bucket' && (
         <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
           {tool === 'select' &&
             'Drag edges of any card to move • Drag empty space to marquee-select • Ctrl+V to paste images.'}

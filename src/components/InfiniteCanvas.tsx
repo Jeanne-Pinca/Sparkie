@@ -37,6 +37,7 @@ import {
 } from '../utils/liquify';
 import { parseSparkieProject } from '../utils/sparkieFile';
 import { generateBoardThumbnail } from '../utils/thumbnail';
+import { runFloodFill } from '../utils/floodFill';
 import type { BrushType, CanvasItem, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
 
 const BRUSH_TOOLS: BrushType[] = [
@@ -117,7 +118,13 @@ export const InfiniteCanvas: React.FC = () => {
   const liquifySize = useCanvasStore((s) => s.liquifySize);
   const liquifyStrength = useCanvasStore((s) => s.liquifyStrength);
   const liquifyOpacity = useCanvasStore((s) => s.liquifyOpacity);
+  const bucketTolerance = useCanvasStore((s) => s.bucketTolerance);
+  const bucketReferOtherLayers = useCanvasStore((s) => s.bucketReferOtherLayers);
+  const bucketExpand = useCanvasStore((s) => s.bucketExpand);
+  const symmetryAxis = useCanvasStore((s) => s.symmetryAxis);
+  const symmetryPos = useCanvasStore((s) => s.symmetryPos);
   const canvasFlippedX = useCanvasStore((s) => s.canvasFlippedX);
+  const canvasRotation = useCanvasStore((s) => s.canvasRotation);
   const selectionRegion = useCanvasStore((s) => s.selectionRegion);
   const stabilization = useCanvasStore((s) => s.stabilization);
   const showDotGrid = useCanvasStore((s) => s.showDotGrid);
@@ -142,6 +149,9 @@ export const InfiniteCanvas: React.FC = () => {
   const setTool = useCanvasStore((s) => s.setTool);
   const setLassoMode = useCanvasStore((s) => s.setLassoMode);
   const toggleCanvasFlip = useCanvasStore((s) => s.toggleCanvasFlip);
+  const setCanvasRotation = useCanvasStore((s) => s.setCanvasRotation);
+  const resetCanvasRotation = useCanvasStore((s) => s.resetCanvasRotation);
+  const setSymmetryPos = useCanvasStore((s) => s.setSymmetryPos);
   const commitLiquifyRegion = useCanvasStore((s) => s.commitLiquifyRegion);
   const patchStrokeStampUrl = useCanvasStore((s) => s.patchStrokeStampUrl);
   const applyLassoPolygon = useCanvasStore((s) => s.applyLassoPolygon);
@@ -156,7 +166,9 @@ export const InfiniteCanvas: React.FC = () => {
   const showToast = useCanvasStore((s) => s.showToast);
 
   const [spacePressed, setSpacePressed] = useState(false);
+  const [rPressed, setRPressed] = useState(false);
   const [altPressed, setAltPressed] = useState(false);
+  const rotateCanvasRef = useRef<{ startAngle: number; origRot: number } | null>(null);
   const [altPreviewHex, setAltPreviewHex] = useState<string | null>(null);
   const [quickBrushMenu, setQuickBrushMenu] = useState<{ x: number; y: number } | null>(null);
   const [resizingBrush, setResizingBrush] = useState<{ x: number; y: number; size: number } | null>(null);
@@ -291,16 +303,32 @@ export const InfiniteCanvas: React.FC = () => {
 
   const screenToWorld = useCallback(
     (clientX: number, clientY: number) => {
-      const { left, top, width } = canvasRectRef.current;
+      const { left, top, width, height } = canvasRectRef.current;
       let sx = clientX - left;
-      if (canvasFlippedX) sx = width - sx;
-      const sy = clientY - top;
+      let sy = clientY - top;
+      // Inverse of visual stage transform: scaleX(-1) * rotate(canvasRotation) around stage center!
+      const cx = width / 2;
+      const cy = height / 2;
+      let dx = sx - cx;
+      let dy = sy - cy;
+      if (canvasFlippedX) dx = -dx;
+      if (canvasRotation !== 0) {
+        const rad = (-canvasRotation * Math.PI) / 180;
+        const cos = Math.cos(rad);
+        const sin = Math.sin(rad);
+        const rx = dx * cos - dy * sin;
+        const ry = dx * sin + dy * cos;
+        dx = rx;
+        dy = ry;
+      }
+      sx = cx + dx;
+      sy = cy + dy;
       return {
         x: (sx - viewport.x) / viewport.zoom,
         y: (sy - viewport.y) / viewport.zoom,
       };
     },
-    [viewport, canvasFlippedX]
+    [viewport, canvasFlippedX, canvasRotation]
   );
 
   const syncCanvasSize = useCallback((canvas: HTMLCanvasElement | null) => {
@@ -1281,6 +1309,10 @@ export const InfiniteCanvas: React.FC = () => {
         return;
       }
 
+      if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
+        setRPressed(true);
+      }
+
       if (e.key === 'Escape') {
         setQuickBrushMenu(null);
         if (transformSessionRef.current) {
@@ -1377,6 +1409,7 @@ export const InfiniteCanvas: React.FC = () => {
 
     const onKeyUp = (e: KeyboardEvent) => {
       if (e.code === 'Space') setSpacePressed(false);
+      if (e.key.toLowerCase() === 'r') setRPressed(false);
       if (e.key === 'Alt') {
         if (altHoldTimerRef.current) {
           clearTimeout(altHoldTimerRef.current);
@@ -1809,6 +1842,87 @@ export const InfiniteCanvas: React.FC = () => {
       return;
     }
 
+    // CSP Canvas Rotation: Hold R + Drag anywhere on canvas to rotate viewport smoothly!
+    if (rPressed && e.button === 0) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvasRectRef.current;
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      rotateCanvasRef.current = {
+        startAngle: Math.atan2(e.clientY - cy, e.clientX - cx),
+        origRot: canvasRotation,
+      };
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+      return;
+    }
+
+    if (tool === 'bucket') {
+      if (activeLayerRow?.effectiveLocked) {
+        showToast('Active sketch layer is locked');
+        return;
+      }
+      if (activeLayerRow && !activeLayerRow.effectiveVisible) {
+        showToast('Active sketch layer is hidden');
+        return;
+      }
+      e.preventDefault();
+      selectItem(null);
+      const { dpr, offsetX, offsetY } = canvasRectRef.current;
+      const refCanvas = bucketReferOtherLayers
+        ? staticCanvasRef.current
+        : layerCacheRef.current.get(activeLayerId);
+      const refCtx = refCanvas?.getContext('2d', { willReadFrequently: true });
+      if (!refCanvas || !refCtx || refCanvas.width === 0 || refCanvas.height === 0) {
+        showToast('Nothing to fill yet');
+        return;
+      }
+      const px = (world.x * viewport.zoom + viewport.x + offsetX) * dpr;
+      const py = (world.y * viewport.zoom + viewport.y + offsetY) * dpr;
+      const imgData = refCtx.getImageData(0, 0, refCanvas.width, refCanvas.height);
+      const filled = runFloodFill(
+        imgData,
+        px,
+        py,
+        brushColor,
+        bucketTolerance,
+        brushOpacity,
+        bucketExpand
+      );
+      if (!filled) return;
+
+      const wx = (filled.minX / dpr - offsetX - viewport.x) / viewport.zoom;
+      const wy = (filled.minY / dpr - offsetY - viewport.y) / viewport.zoom;
+      const ww = filled.width / dpr / viewport.zoom;
+      const wh = filled.height / dpr / viewport.zoom;
+
+      const tempKey = `mem-fill-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      registerStampCanvas(tempKey, filled.canvas);
+      const fillId = `fill-bkt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      addStroke({
+        id: fillId,
+        layerId: activeLayerId,
+        brush: 'pixelStamp',
+        color: brushColor,
+        size: 1,
+        opacity: 1,
+        points: [],
+        stamp: {
+          dataUrl: tempKey,
+          x: wx,
+          y: wy,
+          width: ww,
+          height: wh,
+        },
+      });
+      setTimeout(() => {
+        const realDataUrl = filled.canvas.toDataURL('image/png');
+        registerStampCanvas(realDataUrl, filled.canvas);
+        patchStrokeStampUrl(fillId, realDataUrl);
+      }, 30);
+      return;
+    }
+
     if (tool === 'liquify') {
       if (activeLayerRow?.effectiveLocked) {
         showToast('Active sketch layer is locked');
@@ -2055,6 +2169,24 @@ export const InfiniteCanvas: React.FC = () => {
     const rect = canvasRectRef.current;
     lastCursorPosRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 
+    if (rotateCanvasRef.current) {
+      e.preventDefault();
+      e.stopPropagation();
+      const rect = canvasRectRef.current;
+      const cx = rect.left + rect.width / 2;
+      const cy = rect.top + rect.height / 2;
+      const ang = Math.atan2(e.clientY - cy, e.clientX - cx);
+      let nextRot =
+        rotateCanvasRef.current.origRot +
+        (((ang - rotateCanvasRef.current.startAngle) * 180) / Math.PI) *
+          (canvasFlippedX ? -1 : 1);
+      if (e.shiftKey) {
+        nextRot = Math.round(nextRot / 15) * 15;
+      }
+      setCanvasRotation(nextRot);
+      return;
+    }
+
     if (selectionDragRef.current && floatingSelectionRef.current) {
       e.stopPropagation();
       const totalDx =
@@ -2285,6 +2417,31 @@ export const InfiniteCanvas: React.FC = () => {
       const samples = events.length > 0 ? events : [nativeEvent];
 
       const pts = stroke.points;
+      // Shift Straight Line mode: hold Shift while drawing to pull a crisp straight line from start to cursor!
+      if (e.shiftKey && !stroke.isEraser && pts.length >= 1) {
+        const rawEnd = screenToWorld(e.clientX, e.clientY);
+        const p0 = pts[0];
+        const endP = stroke.isPen ? Math.max(0.15, e.pressure || lastPressureRef.current) : 0.5;
+        const dist = Math.hypot(rawEnd.x - p0[0], rawEnd.y - p0[1]);
+        const steps = Math.max(2, Math.min(200, Math.ceil(dist / Math.max(2, stroke.size * 0.25))));
+        const linePts: StrokePoint[] = [];
+        for (let k = 0; k <= steps; k++) {
+          const t = k / steps;
+          linePts.push([
+            p0[0] + (rawEnd.x - p0[0]) * t,
+            p0[1] + (rawEnd.y - p0[1]) * t,
+            p0[2] + (endP - p0[2]) * t,
+          ]);
+        }
+        stroke.points = linePts;
+        if (stroke.oilColors && stroke.oilColors.length > 0) {
+          const baseHex = stroke.oilColors[0] ?? stroke.color;
+          stroke.oilColors = linePts.map(() => baseHex);
+        }
+        redrawLiveFull();
+        return;
+      }
+
       const startIndex = pts.length;
       // CSP-style real-time stroke stabilizer (0% = instant raw, 100% = silky smooth pull)
       const smoothAlpha = stabilization > 0 ? 1 - (stabilization / 100) * 0.86 : 1;
@@ -2653,6 +2810,11 @@ export const InfiniteCanvas: React.FC = () => {
   const handlePointerUp = () => {
     oilMixRef.current = null;
 
+    if (rotateCanvasRef.current) {
+      rotateCanvasRef.current = null;
+      return;
+    }
+
     if (liquifyRef.current) {
       const liq = liquifyRef.current;
       if (liq.rafId !== null) cancelAnimationFrame(liq.rafId);
@@ -2881,6 +3043,20 @@ export const InfiniteCanvas: React.FC = () => {
           };
         }
         addStroke(finished);
+        // Symmetry Mirror Ruler: also commit mirrored stroke across the active axis!
+        if (symmetryAxis !== 'off' && symmetryPos) {
+          const mirroredPoints: StrokePoint[] = finished.points.map(([px, py, pr]) =>
+            symmetryAxis === 'vertical'
+              ? [2 * symmetryPos.x - px, py, pr]
+              : [px, 2 * symmetryPos.y - py, pr]
+          );
+          const mirroredStroke: StrokeItem = {
+            ...finished,
+            id: `${finished.id}-sym`,
+            points: mirroredPoints,
+          };
+          addStroke(mirroredStroke);
+        }
       } else {
         clearLiveCanvas();
       }
@@ -3004,10 +3180,18 @@ export const InfiniteCanvas: React.FC = () => {
       />
       <canvas ref={backStaticCanvasRef} className="hidden" />
 
-      {/* Mirrorable Visual Stage (Press F to flip horizontally like CSP / Procreate!) */}
+      {/* Mirrorable & Rotatable Visual Stage (Press F to flip, Hold R + Drag to rotate like CSP!) */}
       <div
         className="absolute inset-0 pointer-events-none"
-        style={{ transform: canvasFlippedX ? 'scaleX(-1)' : undefined }}
+        style={{
+          transform:
+            [
+              canvasFlippedX ? 'scaleX(-1)' : '',
+              canvasRotation !== 0 ? `rotate(${canvasRotation}deg)` : '',
+            ]
+              .filter(Boolean)
+              .join(' ') || undefined,
+        }}
       >
         {/* True CSP Interleaved Render Stack: Sketch Layers & Board Items at their exact tree z-index! */}
         {renderGroups.map((group) => {
@@ -3293,6 +3477,68 @@ export const InfiniteCanvas: React.FC = () => {
           }}
         />
 
+        {/* Draggable Symmetry Mirror Ruler Overlay */}
+        {symmetryAxis !== 'off' && symmetryPos && (
+          <div
+            className="absolute inset-0 origin-top-left pointer-events-none"
+            style={{
+              zIndex: 915,
+              transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+            }}
+          >
+            {symmetryAxis === 'vertical' ? (
+              <div
+                className="absolute top-[-10000px] bottom-[-10000px] border-l-2 border-dashed"
+                style={{
+                  left: symmetryPos.x,
+                  borderColor: 'var(--accent)',
+                  opacity: 0.75,
+                }}
+              />
+            ) : (
+              <div
+                className="absolute left-[-10000px] right-[-10000px] border-t-2 border-dashed"
+                style={{
+                  top: symmetryPos.y,
+                  borderColor: 'var(--accent)',
+                  opacity: 0.75,
+                }}
+              />
+            )}
+            <div
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                e.preventDefault();
+                const startWorld = screenToWorld(e.clientX, e.clientY);
+                const orig = { ...symmetryPos };
+                const onMove = (ev: PointerEvent) => {
+                  const cur = screenToWorld(ev.clientX, ev.clientY);
+                  setSymmetryPos({
+                    x: Math.round(orig.x + (cur.x - startWorld.x)),
+                    y: Math.round(orig.y + (cur.y - startWorld.y)),
+                  });
+                };
+                const onUp = () => {
+                  window.removeEventListener('pointermove', onMove);
+                  window.removeEventListener('pointerup', onUp);
+                };
+                window.addEventListener('pointermove', onMove);
+                window.addEventListener('pointerup', onUp);
+              }}
+              className="absolute pointer-events-auto cursor-grab active:cursor-grabbing px-2 py-0.5 rounded-full text-[10px] font-bold text-white shadow-md select-none"
+              style={{
+                left: symmetryPos.x,
+                top: symmetryPos.y,
+                background: 'var(--accent)',
+                transform: `translate(-50%, -50%) scale(${Math.max(0.65, Math.min(2, 1 / viewport.zoom))})`,
+              }}
+              title="Drag to reposition Symmetry Mirror Axis"
+            >
+              {symmetryAxis === 'vertical' ? '│ Symmetry' : '─ Symmetry'}
+            </div>
+          </div>
+        )}
+
         {/* CSP Unified Marching-Ants Lasso Selection Overlay */}
         {(selectionRegion.length > 0 || liveLassoPoints) && (
           <svg className="absolute inset-0 w-full h-full pointer-events-none z-40 overflow-visible">
@@ -3334,18 +3580,35 @@ export const InfiniteCanvas: React.FC = () => {
         )}
       </div>
 
-      {/* Subtle Flipped Indicator Pill (Click or press F to unflip) */}
-      {canvasFlippedX && (
-        <button
-          type="button"
+      {/* Subtle Flipped / Rotated Indicator Pills (Click to restore) */}
+      {(canvasFlippedX || canvasRotation !== 0) && (
+        <div
           onPointerDown={(e) => e.stopPropagation()}
-          onClick={toggleCanvasFlip}
-          className="fixed top-15 right-1/2 translate-x-1/2 z-40 glass-panel px-3 py-1 rounded-full text-[11px] font-bold shadow-lg hover:opacity-85"
-          style={{ background: 'var(--accent)', color: '#FFFFFF' }}
-          title="Press F to restore normal orientation"
+          className="fixed top-15 right-1/2 translate-x-1/2 z-40 flex items-center gap-1.5"
         >
-          ⇄ Canvas Flipped (F)
-        </button>
+          {canvasFlippedX && (
+            <button
+              type="button"
+              onClick={toggleCanvasFlip}
+              className="glass-panel px-3 py-1 rounded-full text-[11px] font-bold shadow-lg hover:opacity-85"
+              style={{ background: 'var(--accent)', color: '#FFFFFF' }}
+              title="Press F to restore normal orientation"
+            >
+              ⇄ Flipped (F)
+            </button>
+          )}
+          {canvasRotation !== 0 && (
+            <button
+              type="button"
+              onClick={resetCanvasRotation}
+              className="glass-panel px-3 py-1 rounded-full text-[11px] font-bold shadow-lg hover:opacity-85"
+              style={{ background: 'var(--accent)', color: '#FFFFFF' }}
+              title="Click to reset canvas rotation to 0° (Hold R + Drag to rotate)"
+            >
+              ↻ {Math.round(canvasRotation)}° Reset
+            </button>
+          )}
+        </div>
       )}
 
       {/* CSP-Style "Apply Transformation?" Confirmation Prompt when clicking outside Transform */}
