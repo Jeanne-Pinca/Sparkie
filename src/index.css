@@ -111,6 +111,30 @@ body,
   animation: marching-ants 0.45s linear infinite;
 }
 
+/* Cute Thin Pastel Rounded Scrollbars across Sparkie */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+  border-radius: 9999px;
+  transition: background 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--accent) 68%, transparent);
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
 /* Hide ugly OS scrollbars on sleek horizontal strips */
 .no-scrollbar::-webkit-scrollbar {
   display: none;

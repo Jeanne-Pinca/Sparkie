@@ -44,6 +44,8 @@ export const TopBar: React.FC = () => {
   const boardTabs = useCanvasStore((s) => s.boardTabs);
   const activeBoardTabId = useCanvasStore((s) => s.activeBoardTabId);
   const isBrowserSplit = useCanvasStore((s) => s.isBrowserSplit);
+  const autoHideTitleBar = useCanvasStore((s) => s.autoHideTitleBar);
+  const zenMode = useWorkspaceStore((s) => s.zenMode);
   const layersVisible = useWorkspaceStore((s) => s.panels.layers.visible && !s.zenMode);
   const grayscaleMode = useCanvasStore((s) => s.grayscaleMode);
   const alwaysOnTop = useCanvasStore((s) => s.alwaysOnTop);
@@ -60,8 +62,8 @@ export const TopBar: React.FC = () => {
   const renameBoardTab = useCanvasStore((s) => s.renameBoardTab);
   const toggleBrowserSplit = useCanvasStore((s) => s.toggleBrowserSplit);
 
-  // iOS-like auto-hiding title bar on full-canvas mode (stays docked when split/folders/browser/newtab)
-  const autoHideEnabled = activeTab === 'canvas' && !isBrowserSplit;
+  // Focus Mode ALWAYS hides the title bar (with draggable top area); normal canvas respects Auto-Hide setting
+  const autoHideEnabled = zenMode || (activeTab === 'canvas' && !isBrowserSplit && autoHideTitleBar);
 
   useEffect(() => {
     if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
@@ -71,14 +73,16 @@ export const TopBar: React.FC = () => {
       return;
     }
 
+    // Hide immediately on entering Focus Mode, or after 3.2s idle on normal canvas
+    const delay = zenMode ? 220 : 3200;
     hideTimerRef.current = setTimeout(() => {
       setBarVisible(false);
-    }, 3200);
+    }, delay);
 
     return () => {
       if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
     };
-  }, [autoHideEnabled, isHovered, editingTabId, settingsOpen, activeBoardTabId]);
+  }, [autoHideEnabled, zenMode, isHovered, editingTabId, settingsOpen, activeBoardTabId]);
 
   const toggleLayersPanel = () => useWorkspaceStore.getState().togglePanelVisible('layers');
   const toggleGrayscale = useCanvasStore((s) => s.toggleGrayscale);
@@ -148,21 +152,33 @@ export const TopBar: React.FC = () => {
 
   return (
     <>
-      {/* iOS-like top edge hover sensor & minimal translucent grabber pill when bar is hidden */}
+      {/* Draggable top edge area + iOS-like grabber pill when bar is hidden (works in Focus Mode too!) */}
       {autoHideEnabled && (
         <div
-          onMouseEnter={() => {
-            setIsHovered(true);
-            setBarVisible(true);
+          data-tauri-drag-region
+          onMouseDown={(e) => {
+            if (!inTauri || e.button !== 0) return;
+            const target = e.target as HTMLElement;
+            if (target.closest('[data-pill-reveal="true"]')) return;
+            if (e.detail === 2) {
+              void toggleMaximizeMainWindow();
+            } else {
+              void startDraggingMainWindow();
+            }
           }}
-          onClick={() => setBarVisible(true)}
-          className={`fixed top-0 left-0 right-0 h-5 z-40 flex items-start justify-center pt-1.5 transition-opacity duration-300 ${
-            isHidden ? 'opacity-100 pointer-events-auto cursor-pointer' : 'opacity-0 pointer-events-none'
+          className={`fixed top-0 left-0 right-0 h-6 z-40 flex items-start justify-center pt-1.5 transition-opacity duration-300 ${
+            isHidden ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
-          title="Move cursor here to reveal toolbar"
+          title="Drag top edge to move window • Hover pill to show toolbar"
         >
           <div
-            className="w-16 h-1.5 rounded-full backdrop-blur-md shadow-2xs transition-all hover:w-24 hover:opacity-90"
+            data-pill-reveal="true"
+            onMouseEnter={() => {
+              setIsHovered(true);
+              setBarVisible(true);
+            }}
+            onClick={() => setBarVisible(true)}
+            className="w-16 h-1.5 rounded-full backdrop-blur-md shadow-2xs transition-all hover:w-24 hover:opacity-90 cursor-pointer"
             style={{
               background: 'var(--accent)',
               opacity: 0.42,

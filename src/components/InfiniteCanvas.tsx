@@ -175,7 +175,13 @@ export const InfiniteCanvas: React.FC = () => {
   const altLoupeRef = useRef<HTMLDivElement>(null);
   const isAltSamplingRef = useRef(false);
   const lastCursorPosRef = useRef<{ x: number; y: number }>({ x: 320, y: 240 });
-  const brushResizeRef = useRef<{ startX: number; origSize: number; anchorX: number; anchorY: number } | null>(null);
+  const brushResizeRef = useRef<{
+    startX: number;
+    startY: number;
+    origSize: number;
+    anchorX: number;
+    anchorY: number;
+  } | null>(null);
   const ctrlShiftCleanRef = useRef(false);
   const altHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
@@ -791,7 +797,7 @@ export const InfiniteCanvas: React.FC = () => {
         }
       }
 
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && !inInput) {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a' && !inInput) {
         e.preventDefault();
         selectAll();
       }
@@ -887,41 +893,44 @@ export const InfiniteCanvas: React.FC = () => {
     };
   }, [placeImageFile, showToast, deleteSelected, selectAll]);
 
-  // Smooth rAF-coalesced GPU-accelerated Zoom (zero wheel jitter, zero dropped frames, 100% aligned!)
-  const pendingZoomRef = useRef<{ anchorX: number; anchorY: number; factor: number; rafId: number | null }>({
+  // Silky 144fps GPU-animated Spring/Lerp Zoom (zero CPU stroke redraw during animation -> zero lag!)
+  const zoomAnimRef = useRef<{
+    anchorX: number;
+    anchorY: number;
+    targetZoom: number;
+    rafId: number | null;
+    lastTime: number;
+  }>({
     anchorX: 0,
     anchorY: 0,
-    factor: 1,
+    targetZoom: 1,
     rafId: null,
+    lastTime: 0,
   });
 
   const applyGpuZoom = useCallback(
     (anchorX: number, anchorY: number, zoomFactor: number) => {
-      const pz = pendingZoomRef.current;
-      pz.anchorX = anchorX;
-      pz.anchorY = anchorY;
-      pz.factor *= zoomFactor;
+      const store = useCanvasStore.getState();
+      const cur = store.viewport;
+      const anim = zoomAnimRef.current;
 
-      if (pz.rafId !== null) return;
-      pz.rafId = requestAnimationFrame(() => {
-        const factor = pz.factor;
-        const ax = pz.anchorX;
-        const ay = pz.anchorY;
-        pz.factor = 1;
-        pz.rafId = null;
+      const baseTarget = anim.rafId !== null ? anim.targetZoom : cur.zoom;
+      anim.anchorX = anchorX;
+      anim.anchorY = anchorY;
+      anim.targetZoom = Math.min(4, Math.max(0.2, baseTarget * zoomFactor));
 
-        const cur = useCanvasStore.getState().viewport;
-        const nextZoom = Math.min(4, Math.max(0.2, cur.zoom * factor));
-        const worldX = (ax - cur.x) / cur.zoom;
-        const worldY = (ay - cur.y) / cur.zoom;
+      const applyStep = (nextZoom: number) => {
+        const latest = useCanvasStore.getState().viewport;
+        const worldX = (anim.anchorX - latest.x) / latest.zoom;
+        const worldY = (anim.anchorY - latest.y) / latest.zoom;
         const nextVp = {
           zoom: nextZoom,
-          x: ax - worldX * nextZoom,
-          y: ay - worldY * nextZoom,
+          x: anim.anchorX - worldX * nextZoom,
+          y: anim.anchorY - worldY * nextZoom,
         };
 
         isZoomingRef.current = true;
-        const base = zoomBaseViewportRef.current ?? cur;
+        const base = zoomBaseViewportRef.current ?? latest;
         const scale = nextVp.zoom / base.zoom;
         const tx = nextVp.x - base.x * scale;
         const ty = nextVp.y - base.y * scale;
@@ -935,15 +944,48 @@ export const InfiniteCanvas: React.FC = () => {
         }
 
         setViewport(nextVp);
+      };
 
-        // Debounce crisp static rasterization until zooming pauses (pure 144fps GPU transform during wheeling)
+      const scheduleCrispRedraw = () => {
         if (zoomDebounceRef.current) clearTimeout(zoomDebounceRef.current);
         zoomDebounceRef.current = setTimeout(() => {
           isZoomingRef.current = false;
           zoomDebounceRef.current = null;
           redrawStaticRef.current();
-        }, 120);
-      });
+        }, 90);
+      };
+
+      if (!store.smoothZoom) {
+        applyStep(anim.targetZoom);
+        scheduleCrispRedraw();
+        return;
+      }
+
+      if (anim.rafId !== null) return;
+      anim.lastTime = performance.now();
+
+      const tick = (now: number) => {
+        const dt = Math.min(0.05, Math.max(0.004, (now - anim.lastTime) / 1000));
+        anim.lastTime = now;
+
+        const latestZoom = useCanvasStore.getState().viewport.zoom;
+        const diffRatio = Math.abs(anim.targetZoom - latestZoom) / Math.max(0.001, anim.targetZoom);
+
+        if (diffRatio < 0.0025) {
+          applyStep(anim.targetZoom);
+          anim.rafId = null;
+          scheduleCrispRedraw();
+          return;
+        }
+
+        // Frame-rate independent smooth exponential interpolation (butter smooth at 60/120/144Hz!)
+        const alpha = 1 - Math.exp(-dt * 20);
+        const nextZoom = latestZoom + (anim.targetZoom - latestZoom) * alpha;
+        applyStep(nextZoom);
+        anim.rafId = requestAnimationFrame(tick);
+      };
+
+      anim.rafId = requestAnimationFrame(tick);
     },
     [setViewport]
   );
@@ -1103,6 +1145,7 @@ export const InfiniteCanvas: React.FC = () => {
       const ay = e.clientY - rect.top;
       brushResizeRef.current = {
         startX: e.clientX,
+        startY: e.clientY,
         origSize: brushSize,
         anchorX: ax,
         anchorY: ay,
@@ -1397,8 +1440,11 @@ export const InfiniteCanvas: React.FC = () => {
 
     if (brushResizeRef.current) {
       e.stopPropagation();
+      // Support BOTH X (left/right) and Y (up/down) drag for natural brush resizing
       const dx = e.clientX - brushResizeRef.current.startX;
-      const nextSize = Math.min(40, Math.max(1, Math.round(brushResizeRef.current.origSize + dx / 5)));
+      const dy = brushResizeRef.current.startY - e.clientY;
+      const delta = dx + dy;
+      const nextSize = Math.min(40, Math.max(1, Math.round(brushResizeRef.current.origSize + delta / 5)));
       setBrushSize(nextSize);
       setResizingBrush({
         x: brushResizeRef.current.anchorX,

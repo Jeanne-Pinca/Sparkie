@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import {
   Check,
+  FileDown,
+  FolderOpen,
   HardDrive,
   LayoutDashboard,
   Palette,
@@ -19,6 +21,7 @@ import {
   useWorkspaceStore,
   type PanelId,
 } from '../store/useWorkspaceStore';
+import { getDisplayFileName } from '../utils/sparkieFile';
 import { PressureCurveEditor } from './PressureCurveEditor';
 import type { ThemeName } from '../types/canvas';
 
@@ -60,15 +63,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const showDotGrid = useCanvasStore((s) => s.showDotGrid);
   const showBrushCursor = useCanvasStore((s) => s.showBrushCursor);
   const allowPenToType = useCanvasStore((s) => s.allowPenToType);
+  const autoHideTitleBar = useCanvasStore((s) => s.autoHideTitleBar);
+  const smoothZoom = useCanvasStore((s) => s.smoothZoom);
+  const canvasFlippedX = useCanvasStore((s) => s.canvasFlippedX);
+  const pressureAffectsSize = useCanvasStore((s) => s.pressureAffectsSize);
+  const pressureAffectsOpacity = useCanvasStore((s) => s.pressureAffectsOpacity);
   const autoSaveMode = useCanvasStore((s) => s.autoSaveMode);
+  const boardFilePath = useCanvasStore((s) => s.boardFilePath);
+  const itemCount = useCanvasStore((s) => s.items.length);
+  const strokeCount = useCanvasStore((s) => s.strokes.length);
+  const layerCount = useCanvasStore((s) => s.layers.length);
 
   const setTheme = useCanvasStore((s) => s.setTheme);
   const setStabilization = useCanvasStore((s) => s.setStabilization);
   const toggleDotGrid = useCanvasStore((s) => s.toggleDotGrid);
   const toggleBrushCursor = useCanvasStore((s) => s.toggleBrushCursor);
   const toggleAllowPenToType = useCanvasStore((s) => s.toggleAllowPenToType);
+  const toggleAutoHideTitleBar = useCanvasStore((s) => s.toggleAutoHideTitleBar);
+  const toggleSmoothZoom = useCanvasStore((s) => s.toggleSmoothZoom);
+  const toggleCanvasFlip = useCanvasStore((s) => s.toggleCanvasFlip);
+  const togglePressureAffectsSize = useCanvasStore((s) => s.togglePressureAffectsSize);
+  const togglePressureAffectsOpacity = useCanvasStore((s) => s.togglePressureAffectsOpacity);
   const setAutoSaveMode = useCanvasStore((s) => s.setAutoSaveMode);
-  const saveNow = useCanvasStore((s) => s.saveNow);
+  const saveToSparkieFile = useCanvasStore((s) => s.saveToSparkieFile);
+  const openSparkieFile = useCanvasStore((s) => s.openSparkieFile);
+  const resetViewport = useCanvasStore((s) => s.resetViewport);
   const clearBoard = useCanvasStore((s) => s.clearBoard);
   const showToast = useCanvasStore((s) => s.showToast);
 
@@ -374,6 +393,52 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                       className="w-4 h-4 accent-[var(--accent)]"
                     />
                   </label>
+                  <label
+                    className="flex items-center justify-between p-2.5 rounded-xl border cursor-pointer"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div>
+                      <div className="text-xs font-medium">Auto-Hide Title Bar (iOS Style)</div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        Glides away on canvas after 3s; hover top pill to reveal
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={autoHideTitleBar}
+                      onChange={toggleAutoHideTitleBar}
+                      className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                    />
+                  </label>
+                  <label
+                    className="flex items-center justify-between p-2.5 rounded-xl border cursor-pointer"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div>
+                      <div className="text-xs font-medium">Smooth Zoom Animation</div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        Silky GPU-accelerated spring zoom on wheel &amp; Ctrl +/-
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={smoothZoom}
+                      onChange={toggleSmoothZoom}
+                      className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                    />
+                  </label>
+                  <label
+                    className="flex items-center justify-between p-2.5 rounded-xl border cursor-pointer"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <span className="text-xs font-medium">Flip Canvas Horizontally (F)</span>
+                    <input
+                      type="checkbox"
+                      checked={canvasFlippedX}
+                      onChange={toggleCanvasFlip}
+                      className="w-4 h-4 accent-[var(--accent)]"
+                    />
+                  </label>
                 </section>
               </>
             )}
@@ -428,6 +493,33 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-2 gap-2">
+                    <label
+                      className="flex items-center justify-between p-2.5 rounded-xl border cursor-pointer"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span className="text-xs font-medium">Pressure → Size</span>
+                      <input
+                        type="checkbox"
+                        checked={pressureAffectsSize}
+                        onChange={togglePressureAffectsSize}
+                        className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                      />
+                    </label>
+                    <label
+                      className="flex items-center justify-between p-2.5 rounded-xl border cursor-pointer"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span className="text-xs font-medium">Pressure → Opacity</span>
+                      <input
+                        type="checkbox"
+                        checked={pressureAffectsOpacity}
+                        onChange={togglePressureAffectsOpacity}
+                        className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                      />
+                    </label>
+                  </div>
+
                   <label
                     className="flex items-center justify-between p-2.5 rounded-xl border cursor-pointer"
                     style={{ borderColor: 'var(--border-subtle)' }}
@@ -456,14 +548,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     color: 'var(--text-muted)',
                   }}
                 >
-                  <div><b style={{ color: 'var(--text-main)' }}>Tab</b> Hide / Show Panels</div>
-                  <div><b style={{ color: 'var(--text-main)' }}>Ctrl+G</b> Group Layers</div>
-                  <div><b style={{ color: 'var(--text-main)' }}>Ctrl+Alt Drag</b> Brush Size</div>
-                  <div><b style={{ color: 'var(--text-main)' }}>Hold Alt</b> Eyedropper</div>
+                  <div><b style={{ color: 'var(--text-main)' }}>Tab</b> Focus Mode</div>
+                  <div><b style={{ color: 'var(--text-main)' }}>Ctrl+S / Shift+S</b> Save / Save As</div>
+                  <div><b style={{ color: 'var(--text-main)' }}>Ctrl+Alt Drag</b> Brush Size (X/Y)</div>
+                  <div><b style={{ color: 'var(--text-main)' }}>Alt + Click</b> Eyedropper</div>
                   <div><b style={{ color: 'var(--text-main)' }}>C / X</b> Transparent / Swap</div>
-                  <div><b style={{ color: 'var(--text-main)' }}>Ctrl+D</b> Deselect Lasso</div>
+                  <div><b style={{ color: 'var(--text-main)' }}>F</b> Flip Canvas</div>
                   <div><b style={{ color: 'var(--text-main)' }}>Space + Drag</b> Pan Canvas</div>
-                  <div><b style={{ color: 'var(--text-main)' }}>G</b> Value Check</div>
+                  <div><b style={{ color: 'var(--text-main)' }}>Ctrl+Shift+A</b> Pin Always on Top</div>
                 </section>
               </>
             )}
@@ -510,13 +602,43 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-2">
+                {/* Current Board Info & Stats */}
+                <div
+                  className="p-3 rounded-2xl border flex flex-col gap-2"
+                  style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold">Linked Project File</span>
+                    <span
+                      className="text-[10px] font-mono px-2 py-0.5 rounded-full truncate max-w-[220px]"
+                      style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      title={boardFilePath || 'Not saved to disk yet'}
+                    >
+                      {boardFilePath ? getDisplayFileName(boardFilePath) : 'Local Studio Cache'}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2 pt-1 text-center">
+                    <div className="p-2 rounded-xl border" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+                      <div className="text-sm font-bold">{itemCount}</div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Items</div>
+                    </div>
+                    <div className="p-2 rounded-xl border" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+                      <div className="text-sm font-bold">{strokeCount}</div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Strokes</div>
+                    </div>
+                    <div className="p-2 rounded-xl border" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+                      <div className="text-sm font-bold">{layerCount}</div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Layers</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* File Actions */}
+                <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      void saveNow(false);
-                    }}
-                    className="flex-1 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity"
+                    onClick={() => void saveToSparkieFile(false)}
+                    className="py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity"
                     style={{
                       background: 'var(--accent-soft)',
                       borderColor: 'var(--accent)',
@@ -524,20 +646,70 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                     }}
                   >
                     <Save size={13} />
-                    <span>Save Board Now (Ctrl+S)</span>
+                    <span>Save Project (Ctrl+S)</span>
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => void saveToSparkieFile(true)}
+                    className="py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity"
+                    style={{
+                      background: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-main)',
+                    }}
+                  >
+                    <FileDown size={13} style={{ color: 'var(--accent)' }} />
+                    <span>Save As .sparkie</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void openSparkieFile();
+                      onClose();
+                    }}
+                    className="py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity"
+                    style={{
+                      background: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-main)',
+                    }}
+                  >
+                    <FolderOpen size={13} style={{ color: 'var(--accent)' }} />
+                    <span>Open .sparkie (Ctrl+O)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetViewport();
+                      onClose();
+                    }}
+                    className="py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 hover:opacity-85 transition-opacity"
+                    style={{
+                      background: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-main)',
+                    }}
+                  >
+                    <RotateCcw size={13} style={{ color: 'var(--accent)' }} />
+                    <span>Center &amp; Reset Zoom</span>
+                  </button>
+                </div>
+
+                <div className="pt-1">
                   <button
                     type="button"
                     onClick={() => {
                       clearBoard();
                       onClose();
                     }}
-                    className="px-4 py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 text-red-500 hover:bg-red-500/10 transition-colors"
+                    className="w-full py-2.5 rounded-xl border text-xs font-semibold flex items-center justify-center gap-1.5 text-red-500 hover:bg-red-500/10 transition-colors"
                     style={{ borderColor: 'var(--border-subtle)' }}
                   >
                     <Trash2 size={13} />
-                    <span>Clear Board</span>
+                    <span>Clear Current Board</span>
                   </button>
                 </div>
               </>

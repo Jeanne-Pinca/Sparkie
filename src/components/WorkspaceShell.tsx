@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronLeft,
@@ -229,6 +229,20 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ children }) => {
   const toggleLeftDockCollapsed = useWorkspaceStore((s) => s.toggleLeftDockCollapsed);
   const toggleRightDockCollapsed = useWorkspaceStore((s) => s.toggleRightDockCollapsed);
 
+  // Auto-hide the Focus Mode indicator pill after 2.8 seconds so it never clutters the canvas
+  const [showZenPill, setShowZenPill] = useState(false);
+  useEffect(() => {
+    if (!zenMode) {
+      setShowZenPill(false);
+      return;
+    }
+    setShowZenPill(true);
+    const timer = setTimeout(() => {
+      setShowZenPill(false);
+    }, 2800);
+    return () => clearTimeout(timer);
+  }, [zenMode]);
+
   // Global Tab shortcut: CSP / Photoshop instant hide/show all workspace panels!
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -276,12 +290,14 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ children }) => {
 
   return (
     <div ref={containerRef} className="flex-1 flex relative overflow-hidden min-h-0">
-      {/* LEFT DOCK */}
-      {!zenMode && leftPanels.length > 0 && (
+      {/* LEFT DOCK (Smooth animated slide & fade on Tab Focus Mode) */}
+      {leftPanels.length > 0 && (
         <aside
-          className="relative flex flex-col border-r shrink-0 z-30 transition-[width] duration-100"
+          className={`relative flex flex-col shrink-0 z-30 overflow-hidden transition-all duration-300 ease-out ${
+            zenMode ? 'border-r-0 opacity-0 -translate-x-4 pointer-events-none' : 'border-r opacity-100 translate-x-0'
+          }`}
           style={{
-            width: leftDockCollapsed ? 28 : leftDockWidth,
+            width: zenMode ? 0 : leftDockCollapsed ? 28 : leftDockWidth,
             background: 'var(--bg-sidebar)',
             borderColor: 'var(--border-subtle)',
           }}
@@ -327,12 +343,14 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ children }) => {
       {/* CENTER INFINITE CANVAS */}
       <div className="flex-1 flex relative overflow-hidden min-w-0">{children}</div>
 
-      {/* RIGHT DOCK */}
-      {!zenMode && rightPanels.length > 0 && (
+      {/* RIGHT DOCK (Smooth animated slide & fade on Tab Focus Mode) */}
+      {rightPanels.length > 0 && (
         <aside
-          className="relative flex flex-col border-l shrink-0 z-30 transition-[width] duration-100"
+          className={`relative flex flex-col shrink-0 z-30 overflow-hidden transition-all duration-300 ease-out ${
+            zenMode ? 'border-l-0 opacity-0 translate-x-4 pointer-events-none' : 'border-l opacity-100 translate-x-0'
+          }`}
           style={{
-            width: rightDockCollapsed ? 28 : rightDockWidth,
+            width: zenMode ? 0 : rightDockCollapsed ? 28 : rightDockWidth,
             background: 'var(--bg-sidebar)',
             borderColor: 'var(--border-subtle)',
           }}
@@ -373,11 +391,16 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ children }) => {
         </aside>
       )}
 
-      {/* FLOATING PANELS */}
-      {!zenMode &&
-        floatingPanels.map((p) => (
+      {/* FLOATING PANELS (Smooth scale & fade on Tab Focus Mode) */}
+      <div
+        className={`transition-all duration-300 ease-out ${
+          zenMode ? 'opacity-0 scale-95 pointer-events-none' : 'opacity-100 scale-100'
+        }`}
+      >
+        {floatingPanels.map((p) => (
           <PanelChrome key={p.id} panel={p} containerRef={containerRef} />
         ))}
+      </div>
 
       {/* Drag-to-Dock Edge Drop Zone Highlights */}
       {dropHighlightSide === 'left' && (
@@ -405,17 +428,19 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ children }) => {
         </div>
       )}
 
-      {/* Subtle Tab Zen-Mode Indicator Pill */}
-      {zenMode && (
-        <button
-          type="button"
-          onClick={toggleZenMode}
-          className="fixed bottom-4 right-4 z-50 glass-panel px-3 py-1.5 rounded-full text-[11px] font-semibold shadow-lg hover:opacity-90"
-          style={{ background: 'var(--bg-surface)', color: 'var(--accent)' }}
-        >
-          Focus Mode • Press Tab to show panels
-        </button>
-      )}
+      {/* Subtle Tab Focus-Mode Indicator Pill (auto-hides cleanly after 2.8s!) */}
+      <button
+        type="button"
+        onClick={toggleZenMode}
+        className={`fixed bottom-4 right-4 z-50 glass-panel px-3.5 py-1.5 rounded-full text-[11px] font-semibold shadow-lg transition-all duration-400 ease-out hover:opacity-95 ${
+          zenMode && showZenPill
+            ? 'opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 translate-y-3 pointer-events-none'
+        }`}
+        style={{ background: 'var(--bg-surface)', color: 'var(--accent)' }}
+      >
+        Focus Mode • Press Tab to show panels
+      </button>
     </div>
   );
 };

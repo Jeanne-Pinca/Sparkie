@@ -127,6 +127,8 @@ interface CanvasState {
   showDotGrid: boolean;
   showBrushCursor: boolean;
   allowPenToType: boolean;
+  autoHideTitleBar: boolean;
+  smoothZoom: boolean;
   autoSaveMode: 'instant' | '30min';
   theme: ThemeName;
   viewport: Viewport;
@@ -189,6 +191,8 @@ interface CanvasState {
   toggleDotGrid: () => void;
   toggleBrushCursor: () => void;
   toggleAllowPenToType: () => void;
+  toggleAutoHideTitleBar: () => void;
+  toggleSmoothZoom: () => void;
   setAutoSaveMode: (mode: 'instant' | '30min') => void;
   saveNow: (silent?: boolean) => Promise<void>;
   setTheme: (theme: ThemeName) => void;
@@ -485,6 +489,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   showDotGrid: true,
   showBrushCursor: true,
   allowPenToType: false,
+  autoHideTitleBar: true,
+  smoothZoom: true,
   autoSaveMode: '30min',
   theme: 'babypink',
   viewport: { x: 0, y: 0, zoom: 1 },
@@ -1234,6 +1240,16 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   toggleAllowPenToType: () => {
     set((s) => ({ allowPenToType: !s.allowPenToType }));
     void persistNow(get());
+  },
+
+  toggleAutoHideTitleBar: () => {
+    set((s) => ({ autoHideTitleBar: !s.autoHideTitleBar }));
+    scheduleSave(get);
+  },
+
+  toggleSmoothZoom: () => {
+    set((s) => ({ smoothZoom: !s.smoothZoom }));
+    scheduleSave(get);
   },
 
   setAutoSaveMode: (autoSaveMode) => {
