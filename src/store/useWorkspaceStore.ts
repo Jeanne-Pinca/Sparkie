@@ -263,6 +263,7 @@ interface WorkspaceState extends WorkspaceSnapshot {
   applyPreset: (presetId: string) => void;
   saveCustomPreset: (name: string) => void;
   deleteCustomPreset: (presetId: string) => void;
+  recallFloatingPanels: () => void;
   resetWorkspace: () => void;
 }
 
@@ -295,13 +296,47 @@ export const useWorkspaceStore = create<WorkspaceState>((set, get) => ({
   setZenMode: (zenMode) => set({ zenMode }),
 
   togglePanelVisible: (id) => {
-    set((s) => ({
-      panels: {
-        ...s.panels,
-        [id]: { ...s.panels[id], visible: !s.panels[id].visible },
-      },
-      zenMode: false,
-    }));
+    set((s) => {
+      const p = s.panels[id];
+      const nextVisible = !p.visible;
+      const winW = typeof window !== 'undefined' ? window.innerWidth : 1200;
+      const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
+      const safeX = Math.max(16, Math.min(winW - Math.max(200, p.width), p.x));
+      const safeY = Math.max(56, Math.min(winH - 220, p.y));
+      return {
+        panels: {
+          ...s.panels,
+          [id]: {
+            ...p,
+            visible: nextVisible,
+            ...(nextVisible && p.dock === 'floating' ? { x: safeX, y: safeY } : {}),
+          },
+        },
+        zenMode: false,
+      };
+    });
+    persistState(get());
+  },
+
+  recallFloatingPanels: () => {
+    set((s) => {
+      const nextPanels = { ...s.panels };
+      let offset = 0;
+      (Object.keys(nextPanels) as PanelId[]).forEach((pid) => {
+        const p = nextPanels[pid];
+        if (p.dock === 'floating') {
+          nextPanels[pid] = {
+            ...p,
+            visible: true,
+            collapsed: false,
+            x: 80 + offset * 36,
+            y: 72 + offset * 32,
+          };
+          offset += 1;
+        }
+      });
+      return { panels: nextPanels, zenMode: false };
+    });
     persistState(get());
   },
 

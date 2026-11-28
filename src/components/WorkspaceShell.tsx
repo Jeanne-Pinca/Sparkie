@@ -132,6 +132,11 @@ const PanelChrome: React.FC<PanelChromeProps> = ({ panel, containerRef }) => {
 
   const isFloating = panel.dock === 'floating';
   const isLayers = panel.id === 'layers';
+  // Clamp floating panels safely inside the visible workspace so no panel can EVER get lost off-screen!
+  const maxFloatX = typeof window !== 'undefined' ? Math.max(8, window.innerWidth - 150) : 900;
+  const maxFloatY = typeof window !== 'undefined' ? Math.max(12, window.innerHeight - 100) : 600;
+  const clampedX = Math.max(8, Math.min(maxFloatX, panel.x));
+  const clampedY = Math.max(12, Math.min(maxFloatY, panel.y));
 
   return (
     <section
@@ -146,8 +151,8 @@ const PanelChrome: React.FC<PanelChromeProps> = ({ panel, containerRef }) => {
         borderColor: 'var(--border-subtle)',
         ...(isFloating
           ? {
-              left: panel.x,
-              top: panel.y,
+              left: clampedX,
+              top: clampedY,
               width: panel.width,
               maxHeight: isLayers ? '68vh' : '80vh',
             }

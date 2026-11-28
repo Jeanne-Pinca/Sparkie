@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eraser, Minus, PaintBucket, Plus, SquareDashed, X } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
+import { FrameCard } from './FrameCard';
 import { ImageCard } from './ImageCard';
 import { NoteCard } from './NoteCard';
 import { PaletteCard } from './PaletteCard';
@@ -72,6 +73,7 @@ export const InfiniteCanvas: React.FC = () => {
     lastPy: number;
     pendingPx: number;
     pendingPy: number;
+    pendingPressure: number;
     rafId: number | null;
     dirtyMinX: number;
     dirtyMinY: number;
@@ -128,6 +130,7 @@ export const InfiniteCanvas: React.FC = () => {
   const addNote = useCanvasStore((s) => s.addNote);
   const addText = useCanvasStore((s) => s.addText);
   const addPalette = useCanvasStore((s) => s.addPalette);
+  const addFrame = useCanvasStore((s) => s.addFrame);
   const addStroke = useCanvasStore((s) => s.addStroke);
   const deleteStroke = useCanvasStore((s) => s.deleteStroke);
   const setBrushColor = useCanvasStore((s) => s.setBrushColor);
@@ -1206,6 +1209,7 @@ export const InfiniteCanvas: React.FC = () => {
       const isPen = e.pointerType === 'pen';
       const initialPressure = isPen ? Math.max(0.05, e.pressure) : 0.5;
       lastPressureRef.current = initialPressure;
+      const st = useCanvasStore.getState();
       activeStrokeRef.current = {
         id: `er-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         layerId: activeLayerId,
@@ -1215,6 +1219,21 @@ export const InfiniteCanvas: React.FC = () => {
         opacity: brushOpacity,
         density: brushDensity,
         hardness: brushHardness,
+        dynamicsSnapshot: {
+          curve: [...st.pressureCurve] as [number, number, number, number],
+          sizePressure: st.sizeDynamics.penPressure,
+          sizeVelocity: st.sizeDynamics.velocity,
+          sizeMin: st.sizeDynamics.minValue,
+          sizeCurve: st.sizeDynamics.curve ? ([...st.sizeDynamics.curve] as [number, number, number, number]) : undefined,
+          opacityPressure: st.opacityDynamics.penPressure,
+          opacityVelocity: st.opacityDynamics.velocity,
+          opacityMin: st.opacityDynamics.minValue,
+          opacityCurve: st.opacityDynamics.curve ? ([...st.opacityDynamics.curve] as [number, number, number, number]) : undefined,
+          densityPressure: st.densityDynamics.penPressure,
+          densityVelocity: st.densityDynamics.velocity,
+          densityMin: st.densityDynamics.minValue,
+          densityCurve: st.densityDynamics.curve ? ([...st.densityDynamics.curve] as [number, number, number, number]) : undefined,
+        },
         points: [[world.x, world.y, initialPressure]],
         isPen,
         isEraser: true,
@@ -1244,6 +1263,7 @@ export const InfiniteCanvas: React.FC = () => {
       const imgData = lCtx.getImageData(0, 0, lc.width, lc.height);
       const session = createLiquifySession(imgData);
 
+      const initialLiqPressure = e.pointerType === 'pen' ? Math.max(0.05, e.pressure) : 1;
       liquifyRef.current = {
         layerId: activeLayerId,
         session,
@@ -1251,6 +1271,7 @@ export const InfiniteCanvas: React.FC = () => {
         lastPy: py,
         pendingPx: px,
         pendingPy: py,
+        pendingPressure: initialLiqPressure,
         rafId: null,
         dirtyMinX: lc.width,
         dirtyMinY: lc.height,
@@ -1329,6 +1350,11 @@ export const InfiniteCanvas: React.FC = () => {
       return;
     }
 
+    if (tool === 'frame') {
+      addFrame(world.x, world.y);
+      return;
+    }
+
     if (isBrushTool(tool)) {
       if (activeLayerRow?.effectiveLocked) {
         showToast('Active sketch layer is locked');
@@ -1394,6 +1420,7 @@ export const InfiniteCanvas: React.FC = () => {
         oilMixRef.current = null;
       }
 
+      const stSnap = useCanvasStore.getState();
       activeStrokeRef.current = {
         id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         layerId: activeLayerId,
@@ -1407,12 +1434,27 @@ export const InfiniteCanvas: React.FC = () => {
         paintAmount: usesWetMix ? oilPaintAmount : undefined,
         colorStretch: usesWetMix ? oilColorStretch : undefined,
         subColorMix: usesWetMix ? subColorMix : undefined,
-        thickness: useCanvasStore.getState().brushThickness,
-        angle: useCanvasStore.getState().brushAngle,
-        followDirection: useCanvasStore.getState().brushFollowDirection,
-        spacing: useCanvasStore.getState().brushSpacing,
-        startTaper: useCanvasStore.getState().startTaper,
-        endTaper: useCanvasStore.getState().endTaper,
+        thickness: stSnap.brushThickness,
+        angle: stSnap.brushAngle,
+        followDirection: stSnap.brushFollowDirection,
+        spacing: stSnap.brushSpacing,
+        startTaper: stSnap.startTaper,
+        endTaper: stSnap.endTaper,
+        dynamicsSnapshot: {
+          curve: [...stSnap.pressureCurve] as [number, number, number, number],
+          sizePressure: stSnap.sizeDynamics.penPressure,
+          sizeVelocity: stSnap.sizeDynamics.velocity,
+          sizeMin: stSnap.sizeDynamics.minValue,
+          sizeCurve: stSnap.sizeDynamics.curve ? ([...stSnap.sizeDynamics.curve] as [number, number, number, number]) : undefined,
+          opacityPressure: stSnap.opacityDynamics.penPressure,
+          opacityVelocity: stSnap.opacityDynamics.velocity,
+          opacityMin: stSnap.opacityDynamics.minValue,
+          opacityCurve: stSnap.opacityDynamics.curve ? ([...stSnap.opacityDynamics.curve] as [number, number, number, number]) : undefined,
+          densityPressure: stSnap.densityDynamics.penPressure,
+          densityVelocity: stSnap.densityDynamics.velocity,
+          densityMin: stSnap.densityDynamics.minValue,
+          densityCurve: stSnap.densityDynamics.curve ? ([...stSnap.densityDynamics.curve] as [number, number, number, number]) : undefined,
+        },
         oilColors: initialOilColors,
         clipRegion: selectionRegion.length > 0 ? selectionRegion : undefined,
         points: [point],
@@ -1511,6 +1553,9 @@ export const InfiniteCanvas: React.FC = () => {
       const { dpr, offsetX, offsetY } = canvasRectRef.current;
       liq.pendingPx = (world.x * viewport.zoom + viewport.x + offsetX) * dpr;
       liq.pendingPy = (world.y * viewport.zoom + viewport.y + offsetY) * dpr;
+      // Stylus pressure scales Liquify strength naturally (light touch = subtle nudge, firm = full warp!)
+      const liqPressure = e.pointerType === 'pen' ? Math.max(0.15, Math.min(1, e.pressure)) : 1;
+      (liq as any).pendingPressure = liqPressure;
 
       // Batch Liquify warps strictly to 1 per animation frame (eliminates 240Hz XP-Pen event backlog!)
       if (liq.rafId === null) {
@@ -1537,6 +1582,7 @@ export const InfiniteCanvas: React.FC = () => {
           for (let s = 1; s <= steps; s++) {
             const cx = liq.lastPx + stepDx * s;
             const cy = liq.lastPy + stepDy * s;
+            const effectiveStrength = liquifyStrength * (0.2 + ((liq as any).pendingPressure ?? 1) * 0.8);
             const box = stepLiquifySession(
               liq.session,
               cx,
@@ -1544,7 +1590,7 @@ export const InfiniteCanvas: React.FC = () => {
               stepDx,
               stepDy,
               radiusPx,
-              liquifyStrength,
+              effectiveStrength,
               liquifyMode,
               liquifyOpacity
             );
@@ -2239,6 +2285,7 @@ export const InfiniteCanvas: React.FC = () => {
                 if (item.type === 'note') return <NoteCard key={item.id} item={item} />;
                 if (item.type === 'swatch') return <SwatchCard key={item.id} item={item} />;
                 if (item.type === 'text') return <TextCard key={item.id} item={item} />;
+                if (item.type === 'frame') return <FrameCard key={item.id} item={item} />;
                 return <PaletteCard key={item.id} item={item} />;
               })}
             </div>

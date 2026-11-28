@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Eraser,
+  Frame,
   Minus,
   PaintBucket,
   Plus,
@@ -13,7 +14,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react';
-import { useCanvasStore } from '../../store/useCanvasStore';
+import { BUILT_IN_FRAME_PRESETS, useCanvasStore } from '../../store/useCanvasStore';
 import { PressureCurveEditor } from '../PressureCurveEditor';
 import { SubToolDetailModal } from '../SubToolDetailModal';
 import type { BrushDynamicsConfig, BrushType, ToolPropId } from '../../types/canvas';
@@ -60,6 +61,8 @@ function getToolDisplayName(tool: string): string {
       return 'Floating Text';
     case 'palette':
       return 'Palette Card';
+    case 'frame':
+      return 'Artboard Frame';
     default:
       return tool;
   }
@@ -68,9 +71,14 @@ function getToolDisplayName(tool: string): string {
 export const ToolPropertyPanel: React.FC = () => {
   const [savingPreset, setSavingPreset] = useState(false);
   const [presetDraft, setPresetDraft] = useState('');
+  const [frameNameDraft, setFrameNameDraft] = useState('');
+  const [frameWidthDraft, setFrameWidthDraft] = useState('640');
+  const [frameHeightDraft, setFrameHeightDraft] = useState('360');
   const [showPressureCurve, setShowPressureCurve] = useState(false);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
-  const [openDynamics, setOpenDynamics] = useState<'size' | 'opacity' | 'density' | null>(null);
+  const [openDynamics, setOpenDynamics] = useState<
+    'size' | 'opacity' | 'density' | 'paintAmount' | null
+  >(null);
 
   const tool = useCanvasStore((s) => s.tool);
   const brushSize = useCanvasStore((s) => s.brushSize);
@@ -89,7 +97,11 @@ export const ToolPropertyPanel: React.FC = () => {
   const sizeDynamics = useCanvasStore((s) => s.sizeDynamics);
   const opacityDynamics = useCanvasStore((s) => s.opacityDynamics);
   const densityDynamics = useCanvasStore((s) => s.densityDynamics);
+  const paintAmountDynamics = useCanvasStore((s) => s.paintAmountDynamics);
   const visibleToolProps = useCanvasStore((s) => s.visibleToolProps);
+  const customFramePresets = useCanvasStore((s) => s.customFramePresets);
+  const activeFramePresetId = useCanvasStore((s) => s.activeFramePresetId);
+  const viewport = useCanvasStore((s) => s.viewport);
   const stabilization = useCanvasStore((s) => s.stabilization);
   const eraserMode = useCanvasStore((s) => s.eraserMode);
   const lassoMode = useCanvasStore((s) => s.lassoMode);
@@ -117,6 +129,11 @@ export const ToolPropertyPanel: React.FC = () => {
   const setSizeDynamics = useCanvasStore((s) => s.setSizeDynamics);
   const setOpacityDynamics = useCanvasStore((s) => s.setOpacityDynamics);
   const setDensityDynamics = useCanvasStore((s) => s.setDensityDynamics);
+  const setPaintAmountDynamics = useCanvasStore((s) => s.setPaintAmountDynamics);
+  const setActiveFramePresetId = useCanvasStore((s) => s.setActiveFramePresetId);
+  const saveFramePreset = useCanvasStore((s) => s.saveFramePreset);
+  const deleteFramePreset = useCanvasStore((s) => s.deleteFramePreset);
+  const addFrame = useCanvasStore((s) => s.addFrame);
   const setStabilization = useCanvasStore((s) => s.setStabilization);
   const setEraserMode = useCanvasStore((s) => s.setEraserMode);
   const setLassoMode = useCanvasStore((s) => s.setLassoMode);
@@ -135,7 +152,7 @@ export const ToolPropertyPanel: React.FC = () => {
   const isPropVisible = (id: ToolPropId) => visibleToolProps.includes(id);
 
   const renderDynamicsToggle = (
-    key: 'size' | 'opacity' | 'density',
+    key: 'size' | 'opacity' | 'density' | 'paintAmount',
     cfg: BrushDynamicsConfig
   ) => {
     const active = cfg.penPressure || cfg.velocity;
@@ -593,9 +610,12 @@ export const ToolPropertyPanel: React.FC = () => {
             <>
               {isPropVisible('paintAmount') && (
                 <div className="flex flex-col gap-0.5">
-                  <div className="flex justify-between text-[10px]">
+                  <div className="flex justify-between items-center text-[10px]">
                     <span style={{ color: 'var(--text-muted)' }}>Amount of Paint</span>
-                    <span className="font-mono font-semibold">{Math.round(oilPaintAmount * 100)}%</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-semibold">{Math.round(oilPaintAmount * 100)}%</span>
+                      {renderDynamicsToggle('paintAmount', paintAmountDynamics)}
+                    </div>
                   </div>
                   <input
                     type="range"
@@ -605,6 +625,8 @@ export const ToolPropertyPanel: React.FC = () => {
                     onChange={(e) => setOilPaintAmount(Number(e.target.value) / 100)}
                     className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
                   />
+                  {openDynamics === 'paintAmount' &&
+                    renderDynamicsInlinePopover(paintAmountDynamics, setPaintAmountDynamics)}
                 </div>
               )}
 
@@ -795,8 +817,151 @@ export const ToolPropertyPanel: React.FC = () => {
         </div>
       )}
 
+      {/* Figma-Style Artboard Frame Presets & Custom Preset Creator */}
+      {tool === 'frame' && (
+        <div className="flex flex-col gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const cx = (window.innerWidth / 2 - viewport.x) / viewport.zoom;
+              const cy = (window.innerHeight / 2 - viewport.y) / viewport.zoom;
+              addFrame(cx, cy);
+            }}
+            className="w-full py-1.5 rounded-xl text-[11px] font-bold text-white flex items-center justify-center gap-1.5 shadow-sm hover:opacity-90 transition-opacity"
+            style={{ background: 'var(--accent)' }}
+          >
+            <Frame size={12} />
+            <span>Drop Selected Frame</span>
+          </button>
+
+          <div className="flex flex-col gap-1">
+            <span
+              className="text-[9px] font-bold uppercase tracking-wider px-0.5"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Frame Presets
+            </span>
+            <div className="flex flex-col gap-1 max-h-44 overflow-y-auto pr-0.5">
+              {[...BUILT_IN_FRAME_PRESETS, ...customFramePresets].map((preset) => {
+                const active = activeFramePresetId === preset.id;
+                return (
+                  <div
+                    key={preset.id}
+                    onClick={() => setActiveFramePresetId(preset.id)}
+                    className="group flex items-center justify-between gap-1.5 px-2 py-1.5 rounded-xl border cursor-pointer transition-all"
+                    style={{
+                      background: active ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                      borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                      color: active ? 'var(--accent)' : 'var(--text-main)',
+                    }}
+                  >
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold truncate">{preset.name}</div>
+                      <div className="text-[9px] font-mono opacity-75">
+                        {preset.width} × {preset.height}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {preset.aspectLabel && (
+                        <span
+                          className="text-[9px] font-bold px-1.5 py-0.5 rounded-md"
+                          style={{ background: 'var(--bg-surface)', color: 'var(--text-muted)' }}
+                        >
+                          {preset.aspectLabel}
+                        </span>
+                      )}
+                      {!preset.builtIn && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            deleteFramePreset(preset.id);
+                          }}
+                          className="p-0.5 rounded opacity-60 hover:opacity-100 hover:text-red-500"
+                          title="Delete custom frame preset"
+                        >
+                          <X size={11} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Save Custom Frame Preset */}
+          <div
+            className="p-2 rounded-xl border flex flex-col gap-1.5"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            <span
+              className="text-[9px] font-bold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Add Custom Preset
+            </span>
+            <input
+              type="text"
+              value={frameNameDraft}
+              onChange={(e) => setFrameNameDraft(e.target.value)}
+              placeholder="e.g. YouTube Thumb, Comic Panel..."
+              className="w-full px-2 py-1 rounded-lg border text-[10px] outline-none"
+              style={{
+                background: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-main)',
+              }}
+            />
+            <div className="grid grid-cols-2 gap-1.5">
+              <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg border" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+                <span className="text-[9px] font-bold" style={{ color: 'var(--text-muted)' }}>W</span>
+                <input
+                  type="number"
+                  min={80}
+                  max={4000}
+                  value={frameWidthDraft}
+                  onChange={(e) => setFrameWidthDraft(e.target.value)}
+                  className="w-full bg-transparent text-[10px] font-mono outline-none"
+                />
+              </div>
+              <div className="flex items-center gap-1 px-1.5 py-1 rounded-lg border" style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+                <span className="text-[9px] font-bold" style={{ color: 'var(--text-muted)' }}>H</span>
+                <input
+                  type="number"
+                  min={80}
+                  max={4000}
+                  value={frameHeightDraft}
+                  onChange={(e) => setFrameHeightDraft(e.target.value)}
+                  className="w-full bg-transparent text-[10px] font-mono outline-none"
+                />
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const w = Number(frameWidthDraft) || 640;
+                const h = Number(frameHeightDraft) || 360;
+                const name = frameNameDraft.trim() || `Custom ${w}×${h}`;
+                saveFramePreset(name, w, h);
+                setFrameNameDraft('');
+              }}
+              className="w-full py-1 rounded-lg text-[10px] font-semibold flex items-center justify-center gap-1 hover:opacity-85"
+              style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+            >
+              <Plus size={11} />
+              <span>Save Frame Preset</span>
+            </button>
+          </div>
+
+          <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            Click anywhere on the canvas to drop a frame, then switch to any brush to sketch directly inside it!
+          </p>
+        </div>
+      )}
+
       {/* Helpful quick hints for non-brush tools */}
-      {!isBrush && tool !== 'eraser' && tool !== 'lasso' && tool !== 'liquify' && (
+      {!isBrush && tool !== 'eraser' && tool !== 'lasso' && tool !== 'liquify' && tool !== 'frame' && (
         <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
           {tool === 'select' &&
             'Drag edges of any card to move • Drag empty space to marquee-select • Ctrl+V to paste images.'}

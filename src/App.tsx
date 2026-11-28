@@ -30,6 +30,7 @@ export const App: React.FC = () => {
   const sizeDynamics = useCanvasStore((s) => s.sizeDynamics);
   const opacityDynamics = useCanvasStore((s) => s.opacityDynamics);
   const densityDynamics = useCanvasStore((s) => s.densityDynamics);
+  const paintAmountDynamics = useCanvasStore((s) => s.paintAmountDynamics);
   const saveNow = useCanvasStore((s) => s.saveNow);
   const saveToSparkieFile = useCanvasStore((s) => s.saveToSparkieFile);
   const openSparkieFile = useCanvasStore((s) => s.openSparkieFile);
@@ -51,6 +52,10 @@ export const App: React.FC = () => {
       densityVelocity: densityDynamics.velocity,
       densityMin: densityDynamics.minValue,
       densityCurve: densityDynamics.curve,
+      paintPressure: paintAmountDynamics.penPressure,
+      paintVelocity: paintAmountDynamics.velocity,
+      paintMin: paintAmountDynamics.minValue,
+      paintCurve: paintAmountDynamics.curve,
     });
   }, [
     pressureCurve,
@@ -59,6 +64,7 @@ export const App: React.FC = () => {
     sizeDynamics,
     opacityDynamics,
     densityDynamics,
+    paintAmountDynamics,
   ]);
 
   useEffect(() => {

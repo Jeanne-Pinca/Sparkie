@@ -56,6 +56,7 @@ export const SubToolDetailModal: React.FC<SubToolDetailModalProps> = ({
   const sizeDynamics = useCanvasStore((s) => s.sizeDynamics);
   const opacityDynamics = useCanvasStore((s) => s.opacityDynamics);
   const densityDynamics = useCanvasStore((s) => s.densityDynamics);
+  const paintAmountDynamics = useCanvasStore((s) => s.paintAmountDynamics);
   const visibleToolProps = useCanvasStore((s) => s.visibleToolProps);
 
   const setBrushSize = useCanvasStore((s) => s.setBrushSize);
@@ -76,6 +77,7 @@ export const SubToolDetailModal: React.FC<SubToolDetailModalProps> = ({
   const setSizeDynamics = useCanvasStore((s) => s.setSizeDynamics);
   const setOpacityDynamics = useCanvasStore((s) => s.setOpacityDynamics);
   const setDensityDynamics = useCanvasStore((s) => s.setDensityDynamics);
+  const setPaintAmountDynamics = useCanvasStore((s) => s.setPaintAmountDynamics);
   const toggleToolPropVisible = useCanvasStore((s) => s.toggleToolPropVisible);
 
   if (!open) return null;
@@ -318,6 +320,7 @@ export const SubToolDetailModal: React.FC<SubToolDetailModalProps> = ({
                     />
                   </div>
                 </div>
+                {renderDynamicsBox('Amount of Paint Dynamics', paintAmountDynamics, setPaintAmountDynamics)}
 
                 <div className="flex items-center gap-2">
                   {renderEye('colorStretch')}

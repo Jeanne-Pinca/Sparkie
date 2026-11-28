@@ -168,6 +168,15 @@ export async function generateBoardThumbnail(
           drawRoundedRectPath(ctx, sx, sy, sw, sh, 4);
           ctx.fillStyle = swCard.hex || '#E57399';
           ctx.fill();
+        } else if (item.type === 'frame') {
+          drawRoundedRectPath(ctx, sx, sy, sw, sh, 3);
+          if (item.bgColor && item.bgColor !== 'transparent') {
+            ctx.fillStyle = item.bgColor;
+            ctx.fill();
+          }
+          ctx.strokeStyle = 'rgba(229, 115, 153, 0.55)';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
         }
         ctx.restore();
       }

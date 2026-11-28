@@ -3,6 +3,7 @@ import {
   CircleDot,
   Eraser,
   Feather,
+  Frame,
   Hand,
   Highlighter,
   ImagePlus,
@@ -64,6 +65,7 @@ const DRAW_TOOLS: ToolDef[] = [
 ];
 
 const BOARD_TOOLS: ToolDef[] = [
+  { id: 'frame', label: 'Frame', icon: <Frame size={14} />, hint: 'Figma-Style Artboard Frame (Thumbnails & Export)' },
   { id: 'text', label: 'Text', icon: <Type size={14} />, hint: 'Floating Text' },
   { id: 'note', label: 'Note', icon: <StickyNote size={14} />, hint: 'Sticky Note' },
   { id: 'palette', label: 'Palette', icon: <Palette size={14} />, hint: 'Color Palette Card' },

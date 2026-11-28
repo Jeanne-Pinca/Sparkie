@@ -8,6 +8,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Frame,
   Image as ImageIcon,
   Layers,
   Lock,
@@ -46,6 +47,8 @@ function getItemLabel(item: CanvasItem): string {
       return item.label || item.hex;
     case 'text':
       return item.content.slice(0, 24) || 'Text';
+    case 'frame':
+      return item.title || 'Frame';
   }
 }
 
@@ -61,6 +64,8 @@ function getItemIcon(item: CanvasItem): React.ReactNode {
       return <SwatchBook size={12} />;
     case 'text':
       return <Type size={12} />;
+    case 'frame':
+      return <Frame size={12} />;
   }
 }
 

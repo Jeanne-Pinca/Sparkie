@@ -35,6 +35,8 @@ import type {
   BrushType,
   CanvasItem,
   EraserMode,
+  FrameItem,
+  FramePreset,
   ImageItem,
   LassoMode,
   Layer,
@@ -116,9 +118,12 @@ interface CanvasState {
   sizeDynamics: BrushDynamicsConfig;
   opacityDynamics: BrushDynamicsConfig;
   densityDynamics: BrushDynamicsConfig;
+  paintAmountDynamics: BrushDynamicsConfig;
   visibleToolProps: ToolPropId[];
   savedBrushPresets: SparkieBrushPreset[];
   activeBrushPresetId: string | null;
+  customFramePresets: FramePreset[];
+  activeFramePresetId: string;
   presetColors: string[];
   primaryColor: string;
   secondaryColor: string;
@@ -179,10 +184,14 @@ interface CanvasState {
   setSizeDynamics: (patch: Partial<BrushDynamicsConfig>) => void;
   setOpacityDynamics: (patch: Partial<BrushDynamicsConfig>) => void;
   setDensityDynamics: (patch: Partial<BrushDynamicsConfig>) => void;
+  setPaintAmountDynamics: (patch: Partial<BrushDynamicsConfig>) => void;
   toggleToolPropVisible: (propId: ToolPropId) => void;
   saveBrushPreset: (name: string) => void;
   applyBrushPreset: (id: string) => void;
   deleteBrushPreset: (id: string) => void;
+  setActiveFramePresetId: (id: string) => void;
+  saveFramePreset: (name: string, width: number, height: number) => void;
+  deleteFramePreset: (id: string) => void;
   setPresetColor: (index: number, hex: string) => void;
   selectColorSlot: (slot: 'primary' | 'secondary') => void;
   swapColorSlots: () => void;
@@ -253,6 +262,7 @@ interface CanvasState {
   addNote: (x: number, y: number) => void;
   addText: (x: number, y: number) => void;
   addPalette: (x: number, y: number) => void;
+  addFrame: (x: number, y: number, preset?: FramePreset) => void;
   addSwatchCard: (hex: string, label: string, x: number, y: number) => void;
   setDockTargetPaletteId: (id: string | null) => void;
   dockSwatchIntoPalette: (swatchId: string, paletteId: string) => void;
@@ -391,6 +401,37 @@ interface SavedToolSettings {
   sizeDynamics: BrushDynamicsConfig;
   opacityDynamics: BrushDynamicsConfig;
   densityDynamics: BrushDynamicsConfig;
+  paintAmountDynamics: BrushDynamicsConfig;
+}
+
+export const BUILT_IN_FRAME_PRESETS: FramePreset[] = [
+  { id: 'frame-thumb-16x9', name: '16:9 Thumbnail', width: 640, height: 360, aspectLabel: '16:9', builtIn: true },
+  { id: 'frame-portrait-4x5', name: '4:5 Portrait', width: 480, height: 600, aspectLabel: '4:5', builtIn: true },
+  { id: 'frame-square-1x1', name: '1:1 Square', width: 520, height: 520, aspectLabel: '1:1', builtIn: true },
+  { id: 'frame-cinema-21x9', name: '21:9 Cinema', width: 735, height: 315, aspectLabel: '21:9', builtIn: true },
+  { id: 'frame-a4', name: 'A4 Page', width: 500, height: 707, aspectLabel: 'A4', builtIn: true },
+  { id: 'frame-webtoon', name: 'Webtoon Strip', width: 400, height: 960, aspectLabel: 'Strip', builtIn: true },
+];
+
+const FRAME_PRESETS_STORAGE_KEY = 'sparkie_custom_frame_presets_v1';
+
+function loadCustomFramePresets(): FramePreset[] {
+  try {
+    const raw = localStorage.getItem(FRAME_PRESETS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function persistCustomFramePresets(presets: FramePreset[]): void {
+  try {
+    localStorage.setItem(FRAME_PRESETS_STORAGE_KEY, JSON.stringify(presets));
+  } catch {
+    // Non-critical storage quota fallback
+  }
 }
 
 const TOOL_SETTINGS_STORAGE_KEY = 'sparkie_default_tool_settings_v1';
@@ -439,6 +480,7 @@ function persistCurrentToolSettings(state: CanvasState): void {
     sizeDynamics: { ...state.sizeDynamics },
     opacityDynamics: { ...state.opacityDynamics },
     densityDynamics: { ...state.densityDynamics },
+    paintAmountDynamics: { ...state.paintAmountDynamics },
   };
   try {
     localStorage.setItem(TOOL_SETTINGS_STORAGE_KEY, JSON.stringify(toolSettingsCache));
@@ -573,6 +615,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   sizeDynamics: { penPressure: true, velocity: false, minValue: 0.15 },
   opacityDynamics: { penPressure: true, velocity: false, minValue: 0.25 },
   densityDynamics: { penPressure: false, velocity: false, minValue: 0.4 },
+  paintAmountDynamics: { penPressure: false, velocity: false, minValue: 0.35 },
   visibleToolProps: [
     'brushSize',
     'opacity',
@@ -586,6 +629,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   ],
   savedBrushPresets: [],
   activeBrushPresetId: null,
+  customFramePresets: loadCustomFramePresets(),
+  activeFramePresetId: BUILT_IN_FRAME_PRESETS[0].id,
   presetColors: ['#3D2530', '#E57399', '#2A9D8F', '#F4A261'],
   primaryColor: '#3D2530',
   secondaryColor: '#E57399',
@@ -1173,6 +1218,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     persistCurrentToolSettings(get());
   },
 
+  setPaintAmountDynamics: (patch) => {
+    set((s) => ({ paintAmountDynamics: { ...s.paintAmountDynamics, ...patch } }));
+    persistCurrentToolSettings(get());
+  },
+
   toggleToolPropVisible: (propId) =>
     set((s) => ({
       visibleToolProps: s.visibleToolProps.includes(propId)
@@ -1233,6 +1283,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       sizeDynamics: { ...s.sizeDynamics },
       opacityDynamics: { ...s.opacityDynamics },
       densityDynamics: { ...s.densityDynamics },
+      paintAmountDynamics: { ...s.paintAmountDynamics },
     };
     set((cur) => ({
       savedBrushPresets: [...cur.savedBrushPresets, preset],
@@ -1267,6 +1318,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       sizeDynamics: preset.sizeDynamics ?? { penPressure: true, velocity: false, minValue: 0.15 },
       opacityDynamics: preset.opacityDynamics ?? { penPressure: true, velocity: false, minValue: 0.25 },
       densityDynamics: preset.densityDynamics ?? { penPressure: false, velocity: false, minValue: 0.4 },
+      paintAmountDynamics: preset.paintAmountDynamics ?? { penPressure: false, velocity: false, minValue: 0.35 },
     });
   },
 
@@ -1277,6 +1329,37 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     }));
     scheduleSave(get);
     void persistNow(get());
+  },
+
+  setActiveFramePresetId: (activeFramePresetId) => set({ activeFramePresetId }),
+
+  saveFramePreset: (name, width, height) => {
+    const trimmed = name.trim();
+    if (!trimmed) return;
+    const w = Math.max(80, Math.min(4000, Math.round(width)));
+    const h = Math.max(80, Math.min(4000, Math.round(height)));
+    const preset: FramePreset = {
+      id: `frame-custom-${uid()}`,
+      name: trimmed,
+      width: w,
+      height: h,
+      aspectLabel: `${w}×${h}`,
+      builtIn: false,
+    };
+    const next = [...get().customFramePresets, preset];
+    persistCustomFramePresets(next);
+    set({ customFramePresets: next, activeFramePresetId: preset.id });
+    get().showToast(`Saved frame preset "${trimmed}" (${w}×${h})`);
+  },
+
+  deleteFramePreset: (id) => {
+    const next = get().customFramePresets.filter((p) => p.id !== id);
+    persistCustomFramePresets(next);
+    set((s) => ({
+      customFramePresets: next,
+      activeFramePresetId:
+        s.activeFramePresetId === id ? BUILT_IN_FRAME_PRESETS[0].id : s.activeFramePresetId,
+    }));
   },
 
   setPresetColor: (index, hex) =>
@@ -1753,6 +1836,45 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     scheduleSave(get);
   },
 
+  addFrame: (x, y, presetOverride) => {
+    get().pushHistory();
+    const s0 = get();
+    const allPresets = [...BUILT_IN_FRAME_PRESETS, ...s0.customFramePresets];
+    const preset =
+      presetOverride ??
+      allPresets.find((p) => p.id === s0.activeFramePresetId) ??
+      BUILT_IN_FRAME_PRESETS[0];
+    const parentId = getDefaultItemParent(s0.folders);
+    const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
+    const frameCount = s0.items.filter((i) => i.type === 'frame').length + 1;
+    // Place frames below existing sketch layers by default so artists can immediately sketch ON TOP of them!
+    const minItemZ = s0.items.reduce((acc, item) => Math.min(acc, item.zIndex), 1);
+    const newItem: FrameItem = {
+      id: uid(),
+      type: 'frame',
+      x: Math.round(x - preset.width / 2),
+      y: Math.round(y - preset.height / 2),
+      width: preset.width,
+      height: preset.height,
+      zIndex: Math.max(0, minItemZ - 1),
+      parentId,
+      order,
+      opacity: 1,
+      title: `${preset.name} ${frameCount}`,
+      bgColor: '#FFFFFF',
+      guide: 'none',
+      presetId: preset.id,
+    };
+    set((s) => ({
+      items: [...s.items, newItem],
+      selectedIds: [newItem.id],
+      selectedLayerKeys: [nodeKey('item', newItem.id)],
+      tool: 'select',
+    }));
+    scheduleSave(get);
+    get().showToast(`Added "${newItem.title}" (${preset.width}×${preset.height})`);
+  },
+
   addSwatchCard: (hex, label, x, y) => {
     get().pushHistory();
     const s0 = get();
@@ -2090,7 +2212,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       items: s.items.map((it) => {
         if (it.id !== id) return it;
         if (it.type === 'image') return { ...it, name };
-        if (it.type === 'note' || it.type === 'palette') return { ...it, title: name };
+        if (it.type === 'note' || it.type === 'palette' || it.type === 'frame') return { ...it, title: name };
         if (it.type === 'swatch') return { ...it, label: name };
         if (it.type === 'text') return { ...it, content: name };
         return it;

@@ -82,8 +82,8 @@ export function mixOilPaintColor(
     }
   }
 
-  // 2) Load fresh pigment weighted by paintAmount & stylus pressure
-  const effectiveLoad = paintAmount * (0.3 + clampedP * 0.7);
+  // 2) Load fresh pigment weighted by paintAmount & per-param Paint Amount pressure/velocity curve
+  const effectiveLoad = paintAmount * getPaintAmountPressure(clampedP);
 
   if (effectiveLoad <= 0.005) {
     if (!cur) return { hex: null, nextCarry: null };
@@ -191,6 +191,10 @@ let activeDensityPressure = false;
 let activeDensityVelocity = false;
 let activeDensityMin = 0.35;
 let activeDensityCurve: [number, number, number, number] | null = null;
+let activePaintPressure = true;
+let activePaintVelocity = false;
+let activePaintMin = 0.25;
+let activePaintCurve: [number, number, number, number] | null = null;
 
 export function setActivePressureConfig(
   curve: [number, number, number, number],
@@ -207,6 +211,10 @@ export function setActivePressureConfig(
     densityVelocity?: boolean;
     densityMin?: number;
     densityCurve?: [number, number, number, number];
+    paintPressure?: boolean;
+    paintVelocity?: boolean;
+    paintMin?: number;
+    paintCurve?: [number, number, number, number];
   }
 ): void {
   activePressureCurve = curve;
@@ -223,7 +231,25 @@ export function setActivePressureConfig(
     if (typeof dynamics.densityVelocity === 'boolean') activeDensityVelocity = dynamics.densityVelocity;
     if (typeof dynamics.densityMin === 'number') activeDensityMin = dynamics.densityMin;
     activeDensityCurve = dynamics.densityCurve ?? null;
+    if (typeof dynamics.paintPressure === 'boolean') activePaintPressure = dynamics.paintPressure;
+    if (typeof dynamics.paintVelocity === 'boolean') activePaintVelocity = dynamics.paintVelocity;
+    if (typeof dynamics.paintMin === 'number') activePaintMin = dynamics.paintMin;
+    activePaintCurve = dynamics.paintCurve ?? null;
   }
+}
+
+export function getPaintAmountPressure(raw: number, velocity = 0): number {
+  let factor = 1;
+  const curve = activePaintCurve ?? activePressureCurve;
+  if (activePaintPressure) {
+    factor *= evaluatePressureCurve(raw, curve);
+  }
+  if (activePaintVelocity) {
+    const velFactor = Math.max(0.05, 1 - velocity * 0.8);
+    factor *= evaluatePressureCurve(velFactor, curve);
+  }
+  if (!activePaintPressure && !activePaintVelocity) return 1;
+  return activePaintMin + factor * (1 - activePaintMin);
 }
 
 /** Evaluates a cubic Bezier curve from (0,0) to (1,1) with control points (x1,y1), (x2,y2) */
@@ -920,7 +946,58 @@ export function renderStroke(
 
   if (points.length === 0) return;
 
+  // Snapshot live global dynamics and apply this stroke's OWN immutable dynamics snapshot
+  // so editing brushes later NEVER mutates strokes already drawn on the canvas!
+  const prevState = {
+    curve: activePressureCurve,
+    sizeP: activePressureAffectsSize,
+    sizeV: activeSizeVelocity,
+    sizeMin: activeSizeMin,
+    sizeCurve: activeSizeCurve,
+    opP: activePressureAffectsOpacity,
+    opV: activeOpacityVelocity,
+    opMin: activeOpacityMin,
+    opCurve: activeOpacityCurve,
+    denP: activeDensityPressure,
+    denV: activeDensityVelocity,
+    denMin: activeDensityMin,
+    denCurve: activeDensityCurve,
+  };
+
+  if (stroke.dynamicsSnapshot) {
+    const ds = stroke.dynamicsSnapshot;
+    activePressureCurve = ds.curve;
+    activePressureAffectsSize = ds.sizePressure;
+    activeSizeVelocity = ds.sizeVelocity;
+    activeSizeMin = ds.sizeMin;
+    activeSizeCurve = ds.sizeCurve ?? null;
+    activePressureAffectsOpacity = ds.opacityPressure;
+    activeOpacityVelocity = ds.opacityVelocity;
+    activeOpacityMin = ds.opacityMin;
+    activeOpacityCurve = ds.opacityCurve ?? null;
+    activeDensityPressure = ds.densityPressure;
+    activeDensityVelocity = ds.densityVelocity;
+    activeDensityMin = ds.densityMin;
+    activeDensityCurve = ds.densityCurve ?? null;
+  } else {
+    // Legacy strokes without a snapshot use neutral stable defaults so they never shift
+    activePressureCurve = [0.25, 0.35, 0.75, 0.85];
+    activePressureAffectsSize = true;
+    activeSizeVelocity = false;
+    activeSizeMin = 0.2;
+    activeSizeCurve = null;
+    activePressureAffectsOpacity = true;
+    activeOpacityVelocity = false;
+    activeOpacityMin = 0.25;
+    activeOpacityCurve = null;
+    activeDensityPressure = false;
+    activeDensityVelocity = false;
+    activeDensityMin = 0.4;
+    activeDensityCurve = null;
+  }
+
   ctx.save();
+  try {
 
   // CSP Clipped Drawing: if stroke was drawn while a lasso selection was active, clip strictly inside!
   if (clipRegion && clipRegion.length > 0) {
@@ -984,25 +1061,86 @@ export function renderStroke(
   } else if (brush === 'soft') {
     const hardness = stroke.hardness ?? 0.4;
     const len = points.length;
-    if (len === 1) {
-      drawSoftBrushSegment(ctx, color, size, opacity, hardness, isPen, points[0], points[0], undefined, density);
-    } else if (len === 2) {
-      drawSoftBrushSegment(ctx, color, size, opacity, hardness, isPen, points[0], points[1], undefined, density);
+    // Pure-RGB Offscreen Tint Pass: stamp alpha mask in pure black on a scratch canvas,
+    // then tint ONCE with exact pure `#RRGGBB` via `source-in` — mathematically eliminates
+    // 8-bit premultiplied green/magenta rainbow halos on soft airbrush strokes!
+    const pad = Math.ceil(size * 0.8 + 8);
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < len; i++) {
+      const px = points[i][0];
+      const py = points[i][1];
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+    }
+    const bx = Math.floor(minX - pad);
+    const by = Math.floor(minY - pad);
+    const bw = Math.min(2048, Math.max(4, Math.ceil(maxX - minX + pad * 2)));
+    const bh = Math.min(2048, Math.max(4, Math.ceil(maxY - minY + pad * 2)));
+
+    if (!isEraser && bw <= 2048 && bh <= 2048) {
+      const scratch = document.createElement('canvas');
+      scratch.width = bw;
+      scratch.height = bh;
+      const sCtx = scratch.getContext('2d');
+      if (sCtx) {
+        sCtx.translate(-bx, -by);
+        if (len === 1) {
+          drawSoftBrushSegment(sCtx, '#000000', size, opacity, hardness, isPen, points[0], points[0], undefined, density);
+        } else if (len === 2) {
+          drawSoftBrushSegment(sCtx, '#000000', size, opacity, hardness, isPen, points[0], points[1], undefined, density);
+        } else {
+          for (let i = 2; i < len; i++) {
+            const taper = getTaperScale(i, len);
+            drawSoftBrushSegment(
+              sCtx,
+              '#000000',
+              size * taper,
+              opacity,
+              hardness,
+              isPen,
+              points[i - 2],
+              points[i - 1],
+              points[i],
+              density
+            );
+          }
+        }
+        // Tint every pixel with 100% pure exact brush RGB (zero rainbow/green drift!)
+        sCtx.setTransform(1, 0, 0, 1, 0, 0);
+        sCtx.globalCompositeOperation = 'source-in';
+        sCtx.globalAlpha = 1;
+        sCtx.fillStyle = color;
+        sCtx.fillRect(0, 0, bw, bh);
+
+        ctx.globalAlpha = 1;
+        ctx.drawImage(scratch, bx, by);
+      }
     } else {
-      for (let i = 2; i < len; i++) {
-        const taper = getTaperScale(i, len);
-        drawSoftBrushSegment(
-          ctx,
-          color,
-          size * taper,
-          opacity,
-          hardness,
-          isPen,
-          points[i - 2],
-          points[i - 1],
-          points[i],
-          density
-        );
+      if (len === 1) {
+        drawSoftBrushSegment(ctx, color, size, opacity, hardness, isPen, points[0], points[0], undefined, density);
+      } else if (len === 2) {
+        drawSoftBrushSegment(ctx, color, size, opacity, hardness, isPen, points[0], points[1], undefined, density);
+      } else {
+        for (let i = 2; i < len; i++) {
+          const taper = getTaperScale(i, len);
+          drawSoftBrushSegment(
+            ctx,
+            color,
+            size * taper,
+            opacity,
+            hardness,
+            isPen,
+            points[i - 2],
+            points[i - 1],
+            points[i],
+            density
+          );
+        }
       }
     }
   } else if (brush === 'oil') {
@@ -1038,7 +1176,22 @@ export function renderStroke(
     }
   }
 
-  ctx.restore();
+  } finally {
+    ctx.restore();
+    activePressureCurve = prevState.curve;
+    activePressureAffectsSize = prevState.sizeP;
+    activeSizeVelocity = prevState.sizeV;
+    activeSizeMin = prevState.sizeMin;
+    activeSizeCurve = prevState.sizeCurve;
+    activePressureAffectsOpacity = prevState.opP;
+    activeOpacityVelocity = prevState.opV;
+    activeOpacityMin = prevState.opMin;
+    activeOpacityCurve = prevState.opCurve;
+    activeDensityPressure = prevState.denP;
+    activeDensityVelocity = prevState.denV;
+    activeDensityMin = prevState.denMin;
+    activeDensityCurve = prevState.denCurve;
+  }
 }
 
 export function hitTestStroke(stroke: StrokeItem, wx: number, wy: number, threshold = 14): boolean {

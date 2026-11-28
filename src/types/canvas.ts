@@ -55,6 +55,7 @@ export interface SparkieBrushPreset {
   sizeDynamics?: BrushDynamicsConfig;
   opacityDynamics?: BrushDynamicsConfig;
   densityDynamics?: BrushDynamicsConfig;
+  paintAmountDynamics?: BrushDynamicsConfig;
 }
 
 export type EraserMode = 'precise' | 'stroke';
@@ -68,6 +69,7 @@ export type ToolType =
   | 'hand'
   | 'lasso'
   | 'liquify'
+  | 'frame'
   | 'note'
   | 'text'
   | 'palette'
@@ -218,7 +220,26 @@ export interface TextItem extends BaseCanvasItem {
   bold?: boolean;
 }
 
-export type CanvasItem = ImageItem | NoteItem | PaletteItem | SwatchItem | TextItem;
+export type FrameGuideType = 'none' | 'thirds' | 'center' | 'golden';
+
+export interface FramePreset {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  aspectLabel?: string;
+  builtIn?: boolean;
+}
+
+export interface FrameItem extends BaseCanvasItem {
+  type: 'frame';
+  title: string;
+  bgColor: string;
+  guide: FrameGuideType;
+  presetId?: string;
+}
+
+export type CanvasItem = ImageItem | NoteItem | PaletteItem | SwatchItem | TextItem | FrameItem;
 
 /** [worldX, worldY, pressure] */
 export type StrokePoint = [number, number, number];
@@ -243,6 +264,22 @@ export interface StrokeItem {
   spacing?: number;
   startTaper?: number;
   endTaper?: number;
+  /** Immutable snapshot of dynamics active when stroke was created (prevents past strokes from mutating!) */
+  dynamicsSnapshot?: {
+    curve: [number, number, number, number];
+    sizePressure: boolean;
+    sizeVelocity: boolean;
+    sizeMin: number;
+    sizeCurve?: [number, number, number, number];
+    opacityPressure: boolean;
+    opacityVelocity: boolean;
+    opacityMin: number;
+    opacityCurve?: [number, number, number, number];
+    densityPressure: boolean;
+    densityVelocity: boolean;
+    densityMin: number;
+    densityCurve?: [number, number, number, number];
+  };
   /** Per-point wet-mixed RGB hex colors sampled live from the canvas for Impasto Oil / Dense Sketch */
   oilColors?: string[];
   points: StrokePoint[];

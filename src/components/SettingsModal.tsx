@@ -100,6 +100,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const applyPreset = useWorkspaceStore((s) => s.applyPreset);
   const saveCustomPreset = useWorkspaceStore((s) => s.saveCustomPreset);
   const deleteCustomPreset = useWorkspaceStore((s) => s.deleteCustomPreset);
+  const recallFloatingPanels = useWorkspaceStore((s) => s.recallFloatingPanels);
   const resetWorkspace = useWorkspaceStore((s) => s.resetWorkspace);
 
   if (!open) return null;
@@ -292,12 +293,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
 
                 {/* Visible Panels Toggles */}
                 <section className="flex flex-col gap-2">
-                  <span
-                    className="text-[11px] font-semibold uppercase tracking-wider"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    Visible Panels (Drag headers to Dock or Float • Tab hides all)
-                  </span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className="text-[11px] font-semibold uppercase tracking-wider"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Visible Panels (Drag headers to Dock or Float • Tab hides all)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        recallFloatingPanels();
+                        showToast('Recalled all floating panels back on-screen ✦');
+                      }}
+                      className="text-[10px] font-semibold shrink-0 hover:opacity-75"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      Recall Lost Panels
+                    </button>
+                  </div>
                   <div className="flex flex-col gap-1.5">
                     {PANEL_LIST.map((p) => (
                       <label
