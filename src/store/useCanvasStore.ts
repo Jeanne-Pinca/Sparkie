@@ -867,8 +867,19 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   createNewBoard: async (name?: string, folderId?: string | null) => {
-    await persistNow(get());
-    const newBoard = await createBoard(name, folderId);
+    const cur = get();
+    await persistNow(cur);
+    const starterItems = STARTER_ITEMS.map((it) => ({
+      ...it,
+      id: `${it.id}-${uid()}`,
+    })) as CanvasItem[];
+    const newBoard = await createBoard(name, folderId, {
+      items: starterItems,
+      folders: DEFAULT_FOLDERS.map((f) => ({ ...f })),
+      layers: DEFAULT_LAYERS.map((l) => ({ ...l })),
+      theme: cur.theme,
+      savedBrushPresets: cur.savedBrushPresets,
+    });
     await get().loadBoardById(newBoard.id);
     get().showToast(`Created "${newBoard.name}" ✦`);
     return newBoard.id;
@@ -893,7 +904,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       if (remaining.length > 0) {
         await get().loadBoardById(remaining[0].id);
       } else {
-        const fresh = await createBoard('My Studio Board', null);
+        const cur = get();
+        const starterItems = STARTER_ITEMS.map((it) => ({
+          ...it,
+          id: `${it.id}-${uid()}`,
+        })) as CanvasItem[];
+        const fresh = await createBoard('My Studio Board', null, {
+          items: starterItems,
+          folders: DEFAULT_FOLDERS.map((f) => ({ ...f })),
+          layers: DEFAULT_LAYERS.map((l) => ({ ...l })),
+          theme: cur.theme,
+          savedBrushPresets: cur.savedBrushPresets,
+        });
         await get().loadBoardById(fresh.id);
       }
     }
