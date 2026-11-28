@@ -125,6 +125,7 @@ export const InfiniteCanvas: React.FC = () => {
   const cutoutMode = useCanvasStore((s) => s.cutoutMode);
   const cutoutFeather = useCanvasStore((s) => s.cutoutFeather);
   const cutoutTolerance = useCanvasStore((s) => s.cutoutTolerance);
+  const cutoutStabilization = useCanvasStore((s) => s.cutoutStabilization);
   const cutoutStickerBorder = useCanvasStore((s) => s.cutoutStickerBorder);
   const symmetryAxis = useCanvasStore((s) => s.symmetryAxis);
   const symmetryPos = useCanvasStore((s) => s.symmetryPos);
@@ -1080,7 +1081,7 @@ export const InfiniteCanvas: React.FC = () => {
         const result = await cutoutImagePolygon(targetImg.src, normPts, {
           flippedX: Boolean(targetImg.flippedX),
           featherPx: cutoutFeather,
-          stickerBorder: cutoutStickerBorder,
+          stickerBorder: false,
           smoothCurve: cutoutMode === 'freehand',
         });
         if (!result) {
@@ -1091,7 +1092,13 @@ export const InfiniteCanvas: React.FC = () => {
         const w = Math.max(64, Math.round(result.width * scale));
         const h = Math.max(64, Math.round(result.height * scale));
         if (replaceOriginal) {
-          updateItem(targetImg.id, { src: result.dataUrl, width: w, height: h, flippedX: false });
+          updateItem(targetImg.id, {
+            src: result.dataUrl,
+            width: w,
+            height: h,
+            flippedX: false,
+            stickerOutline: cutoutStickerBorder,
+          });
           showToast('Replaced image with smooth cutout ✦');
         } else {
           const cleanName = targetImg.name.replace(/\.[^.]+$/, '');
@@ -1101,7 +1108,8 @@ export const InfiniteCanvas: React.FC = () => {
             targetImg.x + targetImg.width + 24,
             targetImg.y,
             w,
-            h
+            h,
+            { stickerOutline: cutoutStickerBorder }
           );
           showToast('Extracted smooth scrapbook sticker ✦');
         }
@@ -1434,6 +1442,35 @@ export const InfiniteCanvas: React.FC = () => {
 
       if (!inInput && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === 'r') {
         setRPressed(true);
+      }
+
+      // Figma / Photoshop [ and ] shortcuts to reorder selected board items / stickers in the layer stack!
+      if (!inInput && !e.altKey && (e.key === '[' || e.key === ']')) {
+        const st = useCanvasStore.getState();
+        if (st.selectedIds.length > 0) {
+          e.preventDefault();
+          const dir =
+            e.key === ']'
+              ? e.shiftKey || e.ctrlKey
+                ? 'top'
+                : 'up'
+              : e.shiftKey || e.ctrlKey
+                ? 'bottom'
+                : 'down';
+          for (const id of st.selectedIds) {
+            st.reorderStackEntry('item', id, dir);
+          }
+          showToast(
+            dir === 'top'
+              ? 'Brought to Front (Shift+])'
+              : dir === 'up'
+                ? 'Moved Forward (])'
+                : dir === 'bottom'
+                  ? 'Sent to Back (Shift+[)'
+                  : 'Moved Backward ([)'
+          );
+          return;
+        }
       }
 
       if (e.key === 'Escape') {
@@ -2018,7 +2055,7 @@ export const InfiniteCanvas: React.FC = () => {
               flippedX: Boolean(targetImg.flippedX),
               tolerance: cutoutTolerance,
               featherPx: cutoutFeather,
-              stickerBorder: cutoutStickerBorder,
+              stickerBorder: false,
             });
             if (!res) {
               showToast('Could not remove background from that spot');
@@ -2034,7 +2071,8 @@ export const InfiniteCanvas: React.FC = () => {
               targetImg.x + targetImg.width + 24,
               targetImg.y,
               w,
-              h
+              h,
+              { stickerOutline: cutoutStickerBorder }
             );
             showToast('Removed background & extracted sticker ✦');
           } catch {
@@ -2586,10 +2624,14 @@ export const InfiniteCanvas: React.FC = () => {
       const cur = cutoutDraftRef.current;
       if (cutoutMode === 'freehand' && cutoutDrawingRef.current) {
         const last = cur.points[cur.points.length - 1];
-        if (!last || Math.hypot(world.x - last[0], world.y - last[1]) >= 2.5 / viewport.zoom) {
+        // Live Cutout Stabilizer (silky smooth pull eliminates hand jitter!)
+        const smoothAlpha = cutoutStabilization > 0 ? 1 - (cutoutStabilization / 100) * 0.86 : 1;
+        const sx = last ? last[0] + (world.x - last[0]) * smoothAlpha : world.x;
+        const sy = last ? last[1] + (world.y - last[1]) * smoothAlpha : world.y;
+        if (!last || Math.hypot(sx - last[0], sy - last[1]) >= 2.5 / viewport.zoom) {
           const next = {
             ...cur,
-            points: [...cur.points, [world.x, world.y] as [number, number]],
+            points: [...cur.points, [sx, sy] as [number, number]],
           };
           cutoutDraftRef.current = next;
           setCutoutDraft(next);

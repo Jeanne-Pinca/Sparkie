@@ -212,6 +212,8 @@ export interface ImageItem extends BaseCanvasItem {
   flippedX?: boolean;
   opacity?: number;
   showDetails?: boolean;
+  /** Toggleable non-destructive white die-cut scrapbook sticker outline */
+  stickerOutline?: boolean;
 }
 
 export interface NoteItem extends BaseCanvasItem {

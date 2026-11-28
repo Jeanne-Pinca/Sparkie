@@ -121,6 +121,7 @@ export const ToolPropertyPanel: React.FC = () => {
   const cutoutMode = useCanvasStore((s) => s.cutoutMode);
   const cutoutFeather = useCanvasStore((s) => s.cutoutFeather);
   const cutoutTolerance = useCanvasStore((s) => s.cutoutTolerance);
+  const cutoutStabilization = useCanvasStore((s) => s.cutoutStabilization);
   const cutoutStickerBorder = useCanvasStore((s) => s.cutoutStickerBorder);
   const symmetryAxis = useCanvasStore((s) => s.symmetryAxis);
   const selectionRegion = useCanvasStore((s) => s.selectionRegion);
@@ -161,6 +162,7 @@ export const ToolPropertyPanel: React.FC = () => {
   const setCutoutMode = useCanvasStore((s) => s.setCutoutMode);
   const setCutoutFeather = useCanvasStore((s) => s.setCutoutFeather);
   const setCutoutTolerance = useCanvasStore((s) => s.setCutoutTolerance);
+  const setCutoutStabilization = useCanvasStore((s) => s.setCutoutStabilization);
   const toggleCutoutStickerBorder = useCanvasStore((s) => s.toggleCutoutStickerBorder);
   const setSymmetryAxis = useCanvasStore((s) => s.setSymmetryAxis);
   const fillSelection = useCanvasStore((s) => s.fillSelection);
@@ -413,6 +415,24 @@ export const ToolPropertyPanel: React.FC = () => {
               </button>
             ))}
           </div>
+
+          {cutoutMode === 'freehand' && (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex justify-between text-[10px]">
+                <span style={{ color: 'var(--text-muted)' }}>Stabilizer (Smooth Cut)</span>
+                <span className="font-mono font-semibold">{cutoutStabilization}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={cutoutStabilization}
+                onChange={(e) => setCutoutStabilization(Number(e.target.value))}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+              />
+            </div>
+          )}
 
           <div className="flex flex-col gap-0.5">
             <div className="flex justify-between text-[10px]">

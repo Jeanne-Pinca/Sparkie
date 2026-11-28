@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { FlipHorizontal2, Info, Palette, Scissors } from 'lucide-react';
+import { FlipHorizontal2, Info, Palette, Scissors, Sparkles } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { extractDominantColors } from '../utils/imageTools';
@@ -66,8 +66,12 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
           }`}
         >
           <div
-            className={`relative flex-1 overflow-hidden ${
-              showDetails ? 'rounded-xl bg-black/5' : 'rounded-2xl bg-transparent'
+            className={`relative flex-1 ${
+              showDetails
+                ? 'rounded-xl bg-black/5 overflow-hidden'
+                : item.stickerOutline
+                  ? 'rounded-2xl bg-transparent overflow-visible p-2'
+                  : 'rounded-2xl bg-transparent overflow-hidden'
             }`}
           >
             <img
@@ -78,6 +82,9 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
               style={{
                 transform: item.flippedX ? 'scaleX(-1)' : 'none',
                 opacity: item.opacity ?? 1,
+                filter: item.stickerOutline
+                  ? 'drop-shadow(3px 0 0 #FFFFFF) drop-shadow(-3px 0 0 #FFFFFF) drop-shadow(0 3px 0 #FFFFFF) drop-shadow(0 -3px 0 #FFFFFF) drop-shadow(2px 2px 0 #FFFFFF) drop-shadow(-2px 2px 0 #FFFFFF) drop-shadow(2px -2px 0 #FFFFFF) drop-shadow(-2px -2px 0 #FFFFFF) drop-shadow(0 4px 10px rgba(61, 37, 48, 0.16))'
+                  : undefined,
               }}
             />
 
@@ -108,6 +115,23 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
                 >
                   <Scissors size={11} />
                   <span>Cutout</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    updateItem(item.id, { stickerOutline: !item.stickerOutline });
+                  }}
+                  className="px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 backdrop-blur-sm transition-colors"
+                  style={{
+                    background: item.stickerOutline ? 'var(--accent)' : 'rgba(0,0,0,0.55)',
+                    color: '#FFFFFF',
+                  }}
+                  title="Toggle white die-cut sticker outline"
+                >
+                  <Sparkles size={11} />
+                  <span>Outline</span>
                 </button>
 
                 <button

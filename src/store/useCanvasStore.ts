@@ -144,6 +144,7 @@ interface CanvasState {
   cutoutMode: CutoutMode;
   cutoutFeather: number;
   cutoutTolerance: number;
+  cutoutStabilization: number;
   cutoutStickerBorder: boolean;
   symmetryAxis: SymmetryAxis;
   symmetryPos: { x: number; y: number } | null;
@@ -222,6 +223,7 @@ interface CanvasState {
   setCutoutMode: (mode: CutoutMode) => void;
   setCutoutFeather: (feather: number) => void;
   setCutoutTolerance: (tol: number) => void;
+  setCutoutStabilization: (val: number) => void;
   toggleCutoutStickerBorder: () => void;
   setSymmetryAxis: (axis: SymmetryAxis) => void;
   setSymmetryPos: (pos: { x: number; y: number } | null) => void;
@@ -284,7 +286,15 @@ interface CanvasState {
   ) => Promise<void>;
 
   // Item CRUD
-  addImage: (src: string, name: string, x: number, y: number, width: number, height: number) => void;
+  addImage: (
+    src: string,
+    name: string,
+    x: number,
+    y: number,
+    width: number,
+    height: number,
+    extra?: Partial<ImageItem>
+  ) => void;
   addNote: (x: number, y: number) => void;
   addText: (x: number, y: number) => void;
   addPalette: (x: number, y: number) => void;
@@ -709,6 +719,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   cutoutMode: 'freehand',
   cutoutFeather: 2,
   cutoutTolerance: 28,
+  cutoutStabilization: 55,
   cutoutStickerBorder: false,
   symmetryAxis: 'off',
   symmetryPos: null,
@@ -1507,6 +1518,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({ cutoutFeather: Math.min(8, Math.max(0, Math.round(cutoutFeather * 2) / 2)) }),
   setCutoutTolerance: (cutoutTolerance) =>
     set({ cutoutTolerance: Math.min(80, Math.max(4, Math.round(cutoutTolerance))) }),
+  setCutoutStabilization: (cutoutStabilization) =>
+    set({ cutoutStabilization: Math.min(100, Math.max(0, Math.round(cutoutStabilization))) }),
   toggleCutoutStickerBorder: () =>
     set((s) => ({ cutoutStickerBorder: !s.cutoutStickerBorder })),
   setSymmetryAxis: (symmetryAxis) => {
@@ -1851,7 +1864,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   setLoadingMessage: (loadingMessage) => set({ loadingMessage }),
 
-  addImage: (src, name, x, y, width, height) => {
+  addImage: (src, name, x, y, width, height, extra) => {
     get().pushHistory();
     const s0 = get();
     const { folders: nextFolders, parentId } = ensureBoardItemsFolder(s0.folders, s0.layers, s0.items);
@@ -1872,6 +1885,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       flippedX: false,
       opacity: 1,
       showDetails: false,
+      ...extra,
     };
     set((s) => ({
       folders: nextFolders,
@@ -2512,27 +2526,59 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   reorderStackEntry: (kind, id, action) => {
     const state = get();
-    const entries: { kind: 'layer' | 'item'; id: string; z: number }[] = [
-      ...state.layers.map((l) => ({ kind: 'layer' as const, id: l.id, z: l.zIndex })),
-      ...state.items.map((i) => ({ kind: 'item' as const, id: i.id, z: i.zIndex })),
-    ].sort((a, b) => a.z - b.z);
+    const targetParent =
+      kind === 'layer'
+        ? (state.layers.find((l) => l.id === id)?.parentId ?? null)
+        : (state.items.find((i) => i.id === id)?.parentId ?? null);
 
-    const idx = entries.findIndex((e) => e.kind === kind && e.id === id);
+    // Collect all siblings inside the same parent (folder/frame/root), sorted bottom-to-top (lowest order first)
+    type Sib = { kind: 'folder' | 'layer' | 'item'; id: string; order: number };
+    const siblings: Sib[] = [
+      ...state.folders
+        .filter((f) => (f.parentId ?? null) === targetParent)
+        .map((f) => ({ kind: 'folder' as const, id: f.id, order: f.order ?? 0 })),
+      ...state.layers
+        .filter((l) => (l.parentId ?? null) === targetParent)
+        .map((l) => ({ kind: 'layer' as const, id: l.id, order: l.order ?? l.zIndex ?? 0 })),
+      ...state.items
+        .filter((i) => (i.parentId ?? null) === targetParent)
+        .map((i) => ({ kind: 'item' as const, id: i.id, order: i.order ?? i.zIndex ?? 0 })),
+    ].sort((a, b) => a.order - b.order);
+
+    const idx = siblings.findIndex((e) => e.kind === kind && e.id === id);
     if (idx === -1) return;
 
-    const [entry] = entries.splice(idx, 1);
-    if (action === 'top') entries.push(entry);
-    else if (action === 'bottom') entries.unshift(entry);
-    else if (action === 'up') entries.splice(Math.min(entries.length, idx + 1), 0, entry);
-    else entries.splice(Math.max(0, idx - 1), 0, entry);
+    const [entry] = siblings.splice(idx, 1);
+    if (action === 'top') siblings.push(entry);
+    else if (action === 'bottom') siblings.unshift(entry);
+    else if (action === 'up') siblings.splice(Math.min(siblings.length, idx + 1), 0, entry);
+    else siblings.splice(Math.max(0, idx - 1), 0, entry);
 
-    const zMap = new Map<string, number>();
-    entries.forEach((e, i) => zMap.set(`${e.kind}:${e.id}`, i + 1));
+    const orderMap = new Map<string, number>();
+    siblings.forEach((e, i) => orderMap.set(`${e.kind}:${e.id}`, i + 1));
 
-    set((s) => ({
-      layers: s.layers.map((l) => ({ ...l, zIndex: zMap.get(`layer:${l.id}`) ?? l.zIndex })),
-      items: s.items.map((it) => ({ ...it, zIndex: zMap.get(`item:${it.id}`) ?? it.zIndex })),
+    const nextFolders = state.folders.map((f) => ({
+      ...f,
+      order: orderMap.get(`folder:${f.id}`) ?? f.order,
     }));
+    const nextLayers = state.layers.map((l) => ({
+      ...l,
+      order: orderMap.get(`layer:${l.id}`) ?? l.order,
+    }));
+    const nextItems = state.items.map((it) => ({
+      ...it,
+      order: orderMap.get(`item:${it.id}`) ?? it.order,
+    }));
+
+    const flat = buildFlattenedLayerTree(nextLayers, nextFolders, nextItems, false);
+    const zMap = new Map<string, number>();
+    for (const row of flat) zMap.set(`${row.kind}:${row.id}`, row.effectiveZ);
+
+    set({
+      folders: nextFolders,
+      layers: nextLayers.map((l) => ({ ...l, zIndex: zMap.get(`layer:${l.id}`) ?? l.zIndex })),
+      items: nextItems.map((it) => ({ ...it, zIndex: zMap.get(`item:${it.id}`) ?? it.zIndex })),
+    });
     scheduleSave(get);
   },
 

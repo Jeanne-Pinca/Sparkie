@@ -93,17 +93,36 @@ export async function extractDominantColors(src: string, count = 5): Promise<str
   return picked.map((c) => rgbToHex(c.r, c.g, c.b));
 }
 
+/** Multi-pass Chaikin corner-cutting smoothing for silky, non-bumpy die-cut curves */
+function smoothClosedPolygon(pts: [number, number][], passes = 2): [number, number][] {
+  let curr = pts;
+  for (let p = 0; p < passes; p++) {
+    if (curr.length < 4 || curr.length > 600) break;
+    const next: [number, number][] = [];
+    const n = curr.length;
+    for (let i = 0; i < n; i++) {
+      const a = curr[i];
+      const b = curr[(i + 1) % n];
+      next.push([a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25]);
+      next.push([a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]);
+    }
+    curr = next;
+  }
+  return curr;
+}
+
 /** Traces a smooth closed quadratic Bezier curve through polygon midpoints (zero jagged corners!) */
 function traceSmoothClosedPath(ctx: CanvasRenderingContext2D, pts: [number, number][]) {
-  const n = pts.length;
+  const smooth = smoothClosedPolygon(pts, 2);
+  const n = smooth.length;
   if (n < 3) return;
-  const midX0 = (pts[n - 1][0] + pts[0][0]) / 2;
-  const midY0 = (pts[n - 1][1] + pts[0][1]) / 2;
+  const midX0 = (smooth[n - 1][0] + smooth[0][0]) / 2;
+  const midY0 = (smooth[n - 1][1] + smooth[0][1]) / 2;
   ctx.beginPath();
   ctx.moveTo(midX0, midY0);
   for (let i = 0; i < n; i++) {
-    const curr = pts[i];
-    const next = pts[(i + 1) % n];
+    const curr = smooth[i];
+    const next = smooth[(i + 1) % n];
     const mx = (curr[0] + next[0]) / 2;
     const my = (curr[1] + next[1]) / 2;
     ctx.quadraticCurveTo(curr[0], curr[1], mx, my);
