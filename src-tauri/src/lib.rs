@@ -542,6 +542,11 @@ async fn open_in_app_browser(
     use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
     let main_window = app.get_webview_window("main").ok_or("Main window not found")?;
+    let scale = main_window.scale_factor().unwrap_or(1.0);
+    let px = (x * scale).round() as i32;
+    let py = (y * scale).round() as i32;
+    let pw = (width * scale).round().max(100.0) as i32;
+    let ph = (height * scale).round().max(100.0) as i32;
 
     if let Some(browser_win) = app.get_webview_window("sparkie-ref-browser") {
         #[cfg(target_os = "windows")]
@@ -549,10 +554,10 @@ async fn open_in_app_browser(
             if let Ok(browser_hwnd) = browser_win.hwnd() {
                 win_embed::resize_child(
                     browser_hwnd.0 as isize,
-                    x as i32,
-                    y as i32,
-                    width as i32,
-                    height as i32,
+                    px,
+                    py,
+                    pw,
+                    ph,
                     true,
                 );
             }
@@ -585,10 +590,10 @@ async fn open_in_app_browser(
                 win_embed::embed_child(
                     browser_hwnd.0 as isize,
                     main_hwnd.0 as isize,
-                    x as i32,
-                    y as i32,
-                    width as i32,
-                    height as i32,
+                    px,
+                    py,
+                    pw,
+                    ph,
                 );
             }
         }
@@ -610,16 +615,25 @@ async fn set_in_app_browser_bounds(
 ) -> Result<(), String> {
     use tauri::Manager;
 
+    let scale = app
+        .get_webview_window("main")
+        .and_then(|w| w.scale_factor().ok())
+        .unwrap_or(1.0);
+    let px = (x * scale).round() as i32;
+    let py = (y * scale).round() as i32;
+    let pw = (width * scale).round().max(100.0) as i32;
+    let ph = (height * scale).round().max(100.0) as i32;
+
     if let Some(browser_win) = app.get_webview_window("sparkie-ref-browser") {
         #[cfg(target_os = "windows")]
         {
             if let Ok(browser_hwnd) = browser_win.hwnd() {
                 win_embed::resize_child(
                     browser_hwnd.0 as isize,
-                    x as i32,
-                    y as i32,
-                    width as i32,
-                    height as i32,
+                    px,
+                    py,
+                    pw,
+                    ph,
                     visible,
                 );
             }
@@ -651,6 +665,193 @@ async fn hide_in_app_browser(app: tauri::AppHandle) -> Result<(), String> {
         let _ = browser_win.hide();
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+mod win_file_dialog {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+
+    const OFN_OVERWRITEPROMPT: u32 = 0x0000_0002;
+    const OFN_NOCHANGEDIR: u32 = 0x0000_0008;
+    const OFN_PATHMUSTEXIST: u32 = 0x0000_0800;
+    const OFN_FILEMUSTEXIST: u32 = 0x0000_1000;
+    const OFN_EXPLORER: u32 = 0x0008_0000;
+
+    #[repr(C)]
+    struct OpenFileNameW {
+        l_struct_size: u32,
+        hwnd_owner: isize,
+        h_instance: isize,
+        lpstr_filter: *const u16,
+        lpstr_custom_filter: *mut u16,
+        n_max_cust_filter: u32,
+        n_filter_index: u32,
+        lpstr_file: *mut u16,
+        n_max_file: u32,
+        lpstr_file_title: *mut u16,
+        n_max_file_title: u32,
+        lpstr_initial_dir: *const u16,
+        lpstr_title: *const u16,
+        flags: u32,
+        n_file_offset: u16,
+        n_file_extension: u16,
+        lpstr_def_ext: *const u16,
+        l_cust_data: isize,
+        lpfn_hook: isize,
+        lp_template_name: *const u16,
+        pv_reserved: *mut std::ffi::c_void,
+        dw_reserved: u32,
+        flags_ex: u32,
+    }
+
+    #[link(name = "comdlg32")]
+    extern "system" {
+        fn GetSaveFileNameW(lpofn: *mut OpenFileNameW) -> i32;
+        fn GetOpenFileNameW(lpofn: *mut OpenFileNameW) -> i32;
+    }
+
+    pub fn pick_save_path(default_name: &str) -> Option<String> {
+        let mut buf: Vec<u16> = vec![0u16; 32768];
+        let encoded: Vec<u16> = default_name.encode_utf16().collect();
+        let copy_len = encoded.len().min(buf.len() - 1);
+        buf[..copy_len].copy_from_slice(&encoded[..copy_len]);
+
+        let filter: Vec<u16> = "Sparkie Project (*.sparkie)\0*.sparkie\0All Files (*.*)\0*.*\0\0"
+            .encode_utf16()
+            .collect();
+        let def_ext: Vec<u16> = "sparkie\0".encode_utf16().collect();
+        let title: Vec<u16> = "Save Sparkie Project\0".encode_utf16().collect();
+
+        let mut ofn = OpenFileNameW {
+            l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+            hwnd_owner: 0,
+            h_instance: 0,
+            lpstr_filter: filter.as_ptr(),
+            lpstr_custom_filter: std::ptr::null_mut(),
+            n_max_cust_filter: 0,
+            n_filter_index: 1,
+            lpstr_file: buf.as_mut_ptr(),
+            n_max_file: buf.len() as u32,
+            lpstr_file_title: std::ptr::null_mut(),
+            n_max_file_title: 0,
+            lpstr_initial_dir: std::ptr::null(),
+            lpstr_title: title.as_ptr(),
+            flags: OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
+            n_file_offset: 0,
+            n_file_extension: 0,
+            lpstr_def_ext: def_ext.as_ptr(),
+            l_cust_data: 0,
+            lpfn_hook: 0,
+            lp_template_name: std::ptr::null(),
+            pv_reserved: std::ptr::null_mut(),
+            dw_reserved: 0,
+            flags_ex: 0,
+        };
+
+        let ok = unsafe { GetSaveFileNameW(&mut ofn) };
+        if ok != 0 {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some(OsString::from_wide(&buf[..end]).to_string_lossy().into_owned())
+        } else {
+            None
+        }
+    }
+
+    pub fn pick_open_path() -> Option<String> {
+        let mut buf: Vec<u16> = vec![0u16; 32768];
+        let filter: Vec<u16> = "Sparkie Project (*.sparkie)\0*.sparkie\0All Files (*.*)\0*.*\0\0"
+            .encode_utf16()
+            .collect();
+        let title: Vec<u16> = "Open Sparkie Project\0".encode_utf16().collect();
+
+        let mut ofn = OpenFileNameW {
+            l_struct_size: std::mem::size_of::<OpenFileNameW>() as u32,
+            hwnd_owner: 0,
+            h_instance: 0,
+            lpstr_filter: filter.as_ptr(),
+            lpstr_custom_filter: std::ptr::null_mut(),
+            n_max_cust_filter: 0,
+            n_filter_index: 1,
+            lpstr_file: buf.as_mut_ptr(),
+            n_max_file: buf.len() as u32,
+            lpstr_file_title: std::ptr::null_mut(),
+            n_max_file_title: 0,
+            lpstr_initial_dir: std::ptr::null(),
+            lpstr_title: title.as_ptr(),
+            flags: OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR | OFN_EXPLORER,
+            n_file_offset: 0,
+            n_file_extension: 0,
+            lpstr_def_ext: std::ptr::null(),
+            l_cust_data: 0,
+            lpfn_hook: 0,
+            lp_template_name: std::ptr::null(),
+            pv_reserved: std::ptr::null_mut(),
+            dw_reserved: 0,
+            flags_ex: 0,
+        };
+
+        let ok = unsafe { GetOpenFileNameW(&mut ofn) };
+        if ok != 0 {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            Some(OsString::from_wide(&buf[..end]).to_string_lossy().into_owned())
+        } else {
+            None
+        }
+    }
+}
+
+#[tauri::command]
+async fn pick_save_sparkie_path(default_name: String) -> Result<Option<String>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = win_file_dialog::pick_save_path(&default_name);
+            let _ = tx.send(res);
+        });
+        rx.recv().map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = default_name;
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn pick_open_sparkie_path() -> Result<Option<String>, String> {
+    #[cfg(target_os = "windows")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let res = win_file_dialog::pick_open_path();
+            let _ = tx.send(res);
+        });
+        rx.recv().map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn write_sparkie_file(path: String, content: String) -> Result<(), String> {
+    // Atomic write via temporary file so a crash mid-save never corrupts an existing .sparkie file
+    let tmp_path = format!("{}.sparkie.tmp", path);
+    std::fs::write(&tmp_path, content.as_bytes()).map_err(|e| e.to_string())?;
+    if let Err(_) = std::fs::rename(&tmp_path, &path) {
+        // Fallback if target is locked or cross-device
+        std::fs::write(&path, content.as_bytes()).map_err(|e| e.to_string())?;
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn read_sparkie_file(path: String) -> Result<String, String> {
+    std::fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -740,7 +941,11 @@ pub fn run() {
             open_in_app_browser,
             set_in_app_browser_bounds,
             navigate_in_app_browser,
-            hide_in_app_browser
+            hide_in_app_browser,
+            pick_save_sparkie_path,
+            pick_open_sparkie_path,
+            write_sparkie_file,
+            read_sparkie_file
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sparkie");

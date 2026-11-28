@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Columns2,
   Contrast,
@@ -6,6 +6,7 @@ import {
   Globe,
   Layers,
   LayoutGrid,
+  Minus,
   Pin,
   Plus,
   Redo2,
@@ -13,18 +14,30 @@ import {
   Save,
   Settings,
   Sparkles,
+  Square,
   Undo2,
   X,
 } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { useWorkspaceStore } from '../store/useWorkspaceStore';
-import { setWindowAlwaysOnTop } from '../utils/desktop';
+import {
+  closeMainWindow,
+  isTauriRuntime,
+  minimizeMainWindow,
+  setWindowAlwaysOnTop,
+  toggleMaximizeMainWindow,
+} from '../utils/desktop';
+import { getDisplayFileName } from '../utils/sparkieFile';
 import { SettingsModal } from './SettingsModal';
 
 export const TopBar: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [editingTabId, setEditingTabId] = useState<string | null>(null);
   const [tempTabName, setTempTabName] = useState('');
+  const [barVisible, setBarVisible] = useState(true);
+  const [isHovered, setIsHovered] = useState(false);
+  const hideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inTauri = isTauriRuntime();
 
   const activeTab = useCanvasStore((s) => s.activeTab);
   const boardTabs = useCanvasStore((s) => s.boardTabs);
@@ -41,11 +54,30 @@ export const TopBar: React.FC = () => {
   const boardFilePath = useCanvasStore((s) => s.boardFilePath);
 
   const setActiveTab = useCanvasStore((s) => s.setActiveTab);
-  const addBoardTab = useCanvasStore((s) => s.addBoardTab);
   const closeBoardTab = useCanvasStore((s) => s.closeBoardTab);
   const setActiveBoardTabId = useCanvasStore((s) => s.setActiveBoardTabId);
   const renameBoardTab = useCanvasStore((s) => s.renameBoardTab);
   const toggleBrowserSplit = useCanvasStore((s) => s.toggleBrowserSplit);
+
+  // iOS-like auto-hiding title bar on full-canvas mode (stays docked when split/folders/browser/newtab)
+  const autoHideEnabled = activeTab === 'canvas' && !isBrowserSplit;
+
+  useEffect(() => {
+    if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+
+    if (!autoHideEnabled || isHovered || editingTabId !== null || settingsOpen) {
+      setBarVisible(true);
+      return;
+    }
+
+    hideTimerRef.current = setTimeout(() => {
+      setBarVisible(false);
+    }, 3200);
+
+    return () => {
+      if (hideTimerRef.current) clearTimeout(hideTimerRef.current);
+    };
+  }, [autoHideEnabled, isHovered, editingTabId, settingsOpen, activeBoardTabId]);
 
   const toggleLayersPanel = () => useWorkspaceStore.getState().togglePanelVisible('layers');
   const toggleGrayscale = useCanvasStore((s) => s.toggleGrayscale);
@@ -111,12 +143,48 @@ export const TopBar: React.FC = () => {
     setEditingTabId(null);
   };
 
+  const isHidden = autoHideEnabled && !barVisible;
+
   return (
     <>
+      {/* iOS-like top edge hover sensor & minimal translucent grabber pill when bar is hidden */}
+      {autoHideEnabled && (
+        <div
+          onMouseEnter={() => {
+            setIsHovered(true);
+            setBarVisible(true);
+          }}
+          onClick={() => setBarVisible(true)}
+          className={`fixed top-0 left-0 right-0 h-5 z-40 flex items-start justify-center pt-1.5 transition-opacity duration-300 ${
+            isHidden ? 'opacity-100 pointer-events-auto cursor-pointer' : 'opacity-0 pointer-events-none'
+          }`}
+          title="Move cursor here to reveal toolbar"
+        >
+          <div
+            className="w-16 h-1.5 rounded-full backdrop-blur-md shadow-2xs transition-all hover:w-24 hover:opacity-90"
+            style={{
+              background: 'var(--accent)',
+              opacity: 0.42,
+            }}
+          />
+        </div>
+      )}
+
       <header
-        className="h-11 px-2.5 flex items-center justify-between border-b z-40 shrink-0 select-none"
+        data-tauri-drag-region
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        className={`h-10 px-2.5 flex items-center justify-between border-b z-40 shrink-0 select-none transition-all duration-300 ease-out ${
+          autoHideEnabled
+            ? `fixed top-0 left-0 right-0 backdrop-blur-md ${
+                isHidden
+                  ? '-translate-y-full opacity-0 pointer-events-none'
+                  : 'translate-y-0 opacity-100 shadow-xs'
+              }`
+            : 'relative'
+        }`}
         style={{
-          background: 'var(--bg-sidebar)',
+          background: autoHideEnabled ? 'var(--bg-glass)' : 'var(--bg-sidebar)',
           borderColor: 'var(--border-subtle)',
         }}
       >
@@ -272,13 +340,20 @@ export const TopBar: React.FC = () => {
               );
             })()}
 
-            {/* Plus Button to Open New Board Tab */}
+            {/* Plus Button to Open New Tab Chooser Page */}
             <button
               type="button"
-              onClick={() => addBoardTab()}
-              className="w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-opacity hover:opacity-100 opacity-60 ml-0.5"
-              style={{ color: 'var(--text-muted)' }}
-              title="New Canvas Board Tab"
+              onClick={() => setActiveTab('newtab')}
+              className={`w-6 h-6 rounded-md flex items-center justify-center shrink-0 transition-all ml-0.5 ${
+                activeTab === 'newtab'
+                  ? 'opacity-100 shadow-2xs'
+                  : 'hover:opacity-100 opacity-65'
+              }`}
+              style={{
+                background: activeTab === 'newtab' ? 'var(--accent-soft)' : 'transparent',
+                color: activeTab === 'newtab' ? 'var(--accent)' : 'var(--text-muted)',
+              }}
+              title="New Tab (New Canvas or New View)"
             >
               <Plus size={13} />
             </button>
@@ -368,7 +443,7 @@ export const TopBar: React.FC = () => {
             }}
             title={
               boardFilePath
-                ? `Save to ${boardFilePath} (Ctrl+S, Right-click or Ctrl+Shift+S for Save As)`
+                ? `Save to ${getDisplayFileName(boardFilePath)} (Ctrl+S, Right-click or Ctrl+Shift+S for Save As)`
                 : 'Save as .sparkie project (Ctrl+S)'
             }
           >
@@ -434,6 +509,42 @@ export const TopBar: React.FC = () => {
           >
             <Settings size={14} />
           </button>
+
+          {/* Minimal Borderless Window Controls (Desktop Tauri App) */}
+          {inTauri && (
+            <div
+              className="flex items-center gap-0.5 ml-1 pl-1.5 border-l"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <button
+                type="button"
+                onClick={() => void minimizeMainWindow()}
+                className="w-6 h-6 rounded-md flex items-center justify-center opacity-65 hover:opacity-100 hover:bg-black/5 transition-all"
+                style={{ color: 'var(--text-main)' }}
+                title="Minimize"
+              >
+                <Minus size={12} />
+              </button>
+              <button
+                type="button"
+                onClick={() => void toggleMaximizeMainWindow()}
+                className="w-6 h-6 rounded-md flex items-center justify-center opacity-65 hover:opacity-100 hover:bg-black/5 transition-all"
+                style={{ color: 'var(--text-main)' }}
+                title="Maximize / Restore"
+              >
+                <Square size={10} />
+              </button>
+              <button
+                type="button"
+                onClick={() => void closeMainWindow()}
+                className="w-6 h-6 rounded-md flex items-center justify-center opacity-65 hover:opacity-100 hover:bg-red-500 hover:text-white transition-all"
+                style={{ color: 'var(--text-main)' }}
+                title="Close Sparkie"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
         </div>
       </header>
 

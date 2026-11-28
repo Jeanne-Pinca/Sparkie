@@ -254,6 +254,8 @@ export const InfiniteCanvas: React.FC = () => {
     const container = containerRef.current;
     if (!canvas || !container) return null;
     const rect = container.getBoundingClientRect();
+    // Never wipe/resize canvases to 0x0 when the canvas tab is hidden!
+    if (rect.width < 10 || rect.height < 10) return null;
     const dpr = window.devicePixelRatio || 1;
     // 1.8x Overscan buffer: pre-renders 40% margin on all sides so dragging never cuts off strokes!
     const offsetX = Math.round(rect.width * 0.4);

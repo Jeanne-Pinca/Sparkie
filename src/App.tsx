@@ -4,6 +4,7 @@ import { InfiniteCanvas } from './components/InfiniteCanvas';
 import { WorkspaceShell } from './components/WorkspaceShell';
 import { FoldersView } from './components/FoldersView';
 import { BrowserView } from './components/BrowserView';
+import { NewTabView } from './components/NewTabView';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { useCanvasStore } from './store/useCanvasStore';
 import { setActivePressureConfig } from './utils/strokes';
@@ -228,6 +229,11 @@ export const App: React.FC = () => {
       {activeTab === 'folders' && (
         <ErrorBoundary fallbackTitle="Folders dashboard encountered a problem">
           <FoldersView />
+        </ErrorBoundary>
+      )}
+      {activeTab === 'newtab' && (
+        <ErrorBoundary fallbackTitle="New tab page encountered a problem">
+          <NewTabView />
         </ErrorBoundary>
       )}
       {activeTab === 'browser' && (

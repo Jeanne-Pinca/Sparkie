@@ -18,6 +18,7 @@
         "minWidth": 420,
         "minHeight": 360,
         "resizable": true,
+        "decorations": false,
         "alwaysOnTop": false,
         "dragDropEnabled": false
       }

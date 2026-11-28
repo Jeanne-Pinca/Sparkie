@@ -15,8 +15,7 @@ import {
 import { useCanvasStore } from '../store/useCanvasStore';
 import { FolderDecorModal } from './FolderDecorModal';
 import { parseSparkieProject } from '../utils/sparkieFile';
-import type { BoardRecord } from '../db/storage';
-import type { StudioFolder } from '../types/canvas';
+import type { BoardSummary, StudioFolder } from '../types/canvas';
 
 export const FoldersView: React.FC = () => {
   const currentBoardId = useCanvasStore((s) => s.boardId);
@@ -90,7 +89,7 @@ export const FoldersView: React.FC = () => {
     await createNewBoard('Untitled Studio Board', folderId);
   };
 
-  const handleExportBoard = async (board: BoardRecord, e: React.MouseEvent) => {
+  const handleExportBoard = async (board: BoardSummary, e: React.MouseEvent) => {
     e.stopPropagation();
     if (board.id !== currentBoardId) {
       await loadBoardById(board.id);
@@ -515,7 +514,7 @@ export const FoldersView: React.FC = () => {
 
                 {/* Card Footer */}
                 <div className="px-1 pt-1 border-t border-black/5 flex items-center justify-between text-[11px] opacity-65">
-                  <span>{Array.isArray(b.items) ? b.items.length : 0} items</span>
+                  <span>{b.itemCount ?? 0} items</span>
                   <span>{formatRelativeTime(b.updatedAt)}</span>
                 </div>
               </div>

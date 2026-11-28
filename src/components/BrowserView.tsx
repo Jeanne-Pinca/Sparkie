@@ -41,7 +41,9 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
 
   const [inputUrl, setInputUrl] = useState('https://www.pinterest.com');
   const [currentUrl, setCurrentUrl] = useState('https://www.pinterest.com');
-  const [isBrowserRunning, setIsBrowserRunning] = useState(false);
+  const isBrowserRunningRef = useRef(false);
+  const currentUrlRef = useRef(currentUrl);
+  currentUrlRef.current = currentUrl;
 
   const containerRef = useRef<HTMLDivElement>(null);
   const inTauri = isTauriRuntime();
@@ -69,65 +71,83 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
     }
 
     try {
-      // Direct client coordinates relative to Sparkie's main window
       const logicalX = Math.round(rect.left);
       const logicalY = Math.round(rect.top);
       const logicalWidth = Math.round(rect.width);
       const logicalHeight = Math.round(rect.height);
 
-      if (isInitialLaunch || !isBrowserRunning) {
+      if (isInitialLaunch || !isBrowserRunningRef.current) {
+        isBrowserRunningRef.current = true;
         await openInAppBrowser(
-          targetUrl ?? currentUrl,
+          targetUrl ?? currentUrlRef.current,
           logicalX,
           logicalY,
           logicalWidth,
           logicalHeight
         );
-        setIsBrowserRunning(true);
       } else {
         await setInAppBrowserBounds(logicalX, logicalY, logicalWidth, logicalHeight, true);
       }
     } catch {
       // Ignored if window is destroyed or resizing mid-frame
     }
-  }, [currentUrl, inTauri, isBrowserHibernated, isBrowserRunning]);
+  }, [inTauri, isBrowserHibernated]);
 
-  // Initial mount: launch native in-app browser once
+  // Initial mount: launch native in-app browser once (and hide ONLY on real unmount!)
   useEffect(() => {
     if (inTauri && !isBrowserHibernated) {
       const timer = setTimeout(() => {
         void updateNativeBounds(true);
-      }, 250);
+      }, 120);
       return () => clearTimeout(timer);
     }
   }, [inTauri, isBrowserHibernated, updateNativeBounds]);
 
-  // Synchronize on window resize or split drag (NO polling, NO setInterval)
+  // Hide native child browser ONLY when BrowserView actually unmounts
+  useEffect(() => {
+    return () => {
+      if (inTauri) {
+        isBrowserRunningRef.current = false;
+        void hideInAppBrowser();
+      }
+    };
+  }, [inTauri]);
+
+  // Synchronize on window resize OR container resize (split drag / auto-hiding topbar)
   useEffect(() => {
     const onResize = () => {
       void updateNativeBounds(false);
     };
 
     window.addEventListener('resize', onResize);
+    let ro: ResizeObserver | null = null;
+    if (containerRef.current && typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        if (isBrowserRunningRef.current) {
+          void updateNativeBounds(false);
+        }
+      });
+      ro.observe(containerRef.current);
+    }
+
     return () => {
       window.removeEventListener('resize', onResize);
-      if (inTauri) {
-        void hideInAppBrowser();
-      }
+      if (ro) ro.disconnect();
     };
-  }, [updateNativeBounds, inTauri]);
+  }, [updateNativeBounds]);
 
   const handleNavigate = async (raw: string) => {
     const next = normalizeUrl(raw);
     setInputUrl(next);
     setCurrentUrl(next);
+    currentUrlRef.current = next;
 
     if (isBrowserHibernated) {
       setBrowserIsHibernated(false);
     }
 
     if (inTauri) {
-      if (!isBrowserRunning) {
+      if (!isBrowserRunningRef.current) {
         await updateNativeBounds(true, next);
       } else {
         await navigateInAppBrowser(next);
@@ -220,7 +240,7 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
             setBrowserIsHibernated(next);
             if (next && inTauri) {
               void hideInAppBrowser();
-              setIsBrowserRunning(false);
+              isBrowserRunningRef.current = false;
             } else {
               void updateNativeBounds(true);
             }

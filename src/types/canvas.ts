@@ -41,11 +41,14 @@ export type ToolType =
   | BrushType
   | 'eraser';
 
-export type WorkspaceTab = 'folders' | 'canvas' | 'browser';
+export type WorkspaceTab = 'folders' | 'canvas' | 'browser' | 'newtab';
 
 export interface BoardTab {
   id: string;
+  boardId?: string;
   name: string;
+  isViewClone?: boolean;
+  savedViewport?: Viewport;
 }
 
 /** GeoJSON MultiPolygon in world coordinates: Array<Polygon>, Polygon = [outerRing, ...holeRings] */

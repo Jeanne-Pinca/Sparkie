@@ -1,3 +1,10 @@
+import {
+  isTauriRuntime,
+  pickOpenSparkiePath,
+  pickSaveSparkiePath,
+  readSparkieFileNative,
+  writeSparkieFileNative,
+} from './desktop';
 import type {
   CanvasItem,
   Layer,
@@ -25,6 +32,16 @@ export interface BoardExportPayload {
   showDotGrid?: boolean;
 }
 
+export function getDisplayFileName(pathOrName: string): string {
+  const parts = pathOrName.split(/[\\/]/);
+  return parts[parts.length - 1] || pathOrName;
+}
+
+function isAbsoluteDiskPath(path?: string | null): path is string {
+  if (!path) return false;
+  return /^[a-zA-Z]:[\\/]/.test(path) || path.startsWith('/') || path.startsWith('\\\\');
+}
+
 /**
  * Serializes board state into the official Sparkie project file structure.
  */
@@ -32,7 +49,7 @@ export function serializeSparkieProject(board: BoardExportPayload): string {
   const project: SparkieProjectFile = {
     format: 'sparkie',
     version: '1.0.0',
-    appVersion: '0.2.0',
+    appVersion: '0.2.1',
     savedAt: Date.now(),
     board: {
       id: board.id,
@@ -51,7 +68,7 @@ export function serializeSparkieProject(board: BoardExportPayload): string {
     showDotGrid: board.showDotGrid,
   };
 
-  return JSON.stringify(project, null, 2);
+  return JSON.stringify(project);
 }
 
 /**
@@ -61,11 +78,10 @@ export function parseSparkieProject(content: string): SparkieProjectFile {
   let data: any;
   try {
     data = JSON.parse(content);
-  } catch (err) {
+  } catch {
     throw new Error('Invalid project file: Not valid JSON.');
   }
 
-  // Accept valid Sparkie files or legacy raw board dumps
   if (data.format && data.format !== 'sparkie') {
     throw new Error('Unrecognized project format. Expected a .sparkie project.');
   }
@@ -92,7 +108,7 @@ export function parseSparkieProject(content: string): SparkieProjectFile {
   return {
     format: 'sparkie',
     version: data.version || '1.0.0',
-    appVersion: data.appVersion || '0.2.0',
+    appVersion: data.appVersion || '0.2.1',
     savedAt: data.savedAt || Date.now(),
     board: {
       id: boardId,
@@ -113,32 +129,64 @@ export function parseSparkieProject(content: string): SparkieProjectFile {
 }
 
 /**
- * Saves a board to a .sparkie file using the File System Access API (showSaveFilePicker)
- * or web fallback (Blob download). Returns the filename and optional file handle.
+ * Saves a board to a .sparkie file.
+ * - In Tauri desktop: if `existingPath` is an absolute path on disk and `saveAs` is false,
+ *   silently overwrites that exact file without opening File Explorer!
+ * - Otherwise prompts native OS Save dialog, writes atomically, and returns the saved path.
  */
 export async function saveSparkieFile(
   payload: BoardExportPayload,
-  existingHandle?: any
-): Promise<{ fileName: string; handle?: any }> {
+  options?: { existingHandle?: any; existingPath?: string | null; saveAs?: boolean }
+): Promise<{ fileName: string; displayName: string; handle?: any }> {
   const json = serializeSparkieProject(payload);
   const cleanName = (payload.name || 'Studio Board')
     .replace(/[\\/:*?"<>|]/g, '_')
     .trim();
   const defaultFilename = `${cleanName}.sparkie`;
+  const saveAs = options?.saveAs ?? false;
+  const existingPath = options?.existingPath ?? null;
+  const existingHandle = options?.existingHandle;
 
-  // 1. Direct write if an existing file handle is already linked
-  if (existingHandle && typeof existingHandle.createWritable === 'function') {
+  // 1. Native Tauri Desktop Path (Silent overwrite on existing path; native dialog on first save / Save As)
+  if (isTauriRuntime()) {
+    if (!saveAs && isAbsoluteDiskPath(existingPath)) {
+      await writeSparkieFileNative(existingPath, json);
+      return {
+        fileName: existingPath,
+        displayName: getDisplayFileName(existingPath),
+      };
+    }
+
+    const pickedPath = await pickSaveSparkiePath(
+      isAbsoluteDiskPath(existingPath) ? getDisplayFileName(existingPath) : defaultFilename
+    );
+    if (!pickedPath) {
+      throw new Error('Save cancelled');
+    }
+    const finalPath = pickedPath.toLowerCase().endsWith('.sparkie')
+      ? pickedPath
+      : `${pickedPath}.sparkie`;
+    await writeSparkieFileNative(finalPath, json);
+    return {
+      fileName: finalPath,
+      displayName: getDisplayFileName(finalPath),
+    };
+  }
+
+  // 2. Web File System Access API: Direct write if an existing file handle is already linked
+  if (!saveAs && existingHandle && typeof existingHandle.createWritable === 'function') {
     try {
       const writable = await existingHandle.createWritable();
       await writable.write(json);
       await writable.close();
-      return { fileName: existingHandle.name || defaultFilename, handle: existingHandle };
+      const name = existingHandle.name || defaultFilename;
+      return { fileName: name, displayName: name, handle: existingHandle };
     } catch {
-      // Handle may have lost permission or become invalid; fall through to picker
+      // Handle may have lost permission; fall through to picker
     }
   }
 
-  // 2. Modern Native File System Access API (WebView2 & Chromium)
+  // 3. Modern Browser File System Access API
   const win = window as any;
   if (typeof win.showSaveFilePicker === 'function') {
     try {
@@ -157,16 +205,16 @@ export async function saveSparkieFile(
       const writable = await handle.createWritable();
       await writable.write(json);
       await writable.close();
-      return { fileName: handle.name || defaultFilename, handle };
+      const name = handle.name || defaultFilename;
+      return { fileName: name, displayName: name, handle };
     } catch (err: any) {
       if (err?.name === 'AbortError') {
         throw new Error('Save cancelled');
       }
-      // If error other than abort, continue to fallback
     }
   }
 
-  // 3. Fallback: Browser Blob download link
+  // 4. Fallback: Browser Blob download link
   const blob = new Blob([json], { type: 'application/x-sparkie;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const anchor = document.createElement('a');
@@ -177,20 +225,31 @@ export async function saveSparkieFile(
   document.body.removeChild(anchor);
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 
-  return { fileName: defaultFilename };
+  return { fileName: defaultFilename, displayName: defaultFilename };
 }
 
 /**
- * Prompts user to open a .sparkie file via File System Access API or hidden input fallback.
+ * Prompts user to open a .sparkie file via native Tauri dialog (persisting full path for Ctrl+S overwrite)
+ * or web File System Access API / hidden input fallback.
  */
 export async function openSparkieFileDialog(): Promise<{
   project: SparkieProjectFile;
   fileName: string;
   handle?: any;
 }> {
-  const win = window as any;
+  // 1. Native Tauri Desktop Dialog
+  if (isTauriRuntime()) {
+    const pickedPath = await pickOpenSparkiePath();
+    if (!pickedPath) {
+      throw new Error('Open cancelled');
+    }
+    const text = await readSparkieFileNative(pickedPath);
+    const project = parseSparkieProject(text);
+    return { project, fileName: pickedPath };
+  }
 
-  // 1. Modern File System Access API
+  // 2. Modern File System Access API
+  const win = window as any;
   if (typeof win.showOpenFilePicker === 'function') {
     try {
       const [handle] = await win.showOpenFilePicker({
@@ -216,7 +275,7 @@ export async function openSparkieFileDialog(): Promise<{
     }
   }
 
-  // 2. Hidden HTML Input fallback
+  // 3. Hidden HTML Input fallback
   return new Promise((resolve, reject) => {
     const input = document.createElement('input');
     input.type = 'file';

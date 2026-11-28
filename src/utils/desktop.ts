@@ -80,6 +80,47 @@ export async function hideInAppBrowser(): Promise<void> {
   await invoke('hide_in_app_browser');
 }
 
+export async function pickSaveSparkiePath(defaultName: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string | null>('pick_save_sparkie_path', { defaultName });
+}
+
+export async function pickOpenSparkiePath(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string | null>('pick_open_sparkie_path');
+}
+
+export async function writeSparkieFileNative(path: string, content: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { invoke } = await import('@tauri-apps/api/core');
+  await invoke('write_sparkie_file', { path, content });
+}
+
+export async function readSparkieFileNative(path: string): Promise<string> {
+  const { invoke } = await import('@tauri-apps/api/core');
+  return invoke<string>('read_sparkie_file', { path });
+}
+
+export async function minimizeMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().minimize();
+}
+
+export async function toggleMaximizeMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().toggleMaximize();
+}
+
+export async function closeMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().close();
+}
+
 /**
  * Picks a color from anywhere on screen using the browser EyeDropper API (Chrome/Edge fallback).
  */

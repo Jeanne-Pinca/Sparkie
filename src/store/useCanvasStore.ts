@@ -5,15 +5,16 @@ import {
   deleteStudioFolder,
   duplicateBoard,
   listBoards,
+  listBoardSummaries,
   listStudioFolders,
   loadBoard,
   saveBoard,
   saveStudioFolder as persistStudioFolder,
   setActiveBoardId,
   DEFAULT_BOARD_ID,
-  type BoardRecord,
 } from '../db/storage';
 import {
+  getDisplayFileName,
   openSparkieFileDialog,
   saveSparkieFile,
 } from '../utils/sparkieFile';
@@ -27,6 +28,7 @@ import {
   type LayerNodeRef,
 } from '../utils/layerTree';
 import type {
+  BoardSummary,
   BrushType,
   CanvasItem,
   EraserMode,
@@ -72,7 +74,7 @@ interface CanvasState {
   boardFilePath: string | null;
   boardFileHandle: any | null;
   boardThumbnailUrl: string | null;
-  boardsList: BoardRecord[];
+  boardsList: BoardSummary[];
   studioFolders: StudioFolder[];
   isSaving: boolean;
   activeTab: WorkspaceTab;
@@ -238,6 +240,7 @@ interface CanvasState {
   setBrowserSplitRatio: (ratio: number) => void;
   setBrowserIsHibernated: (hibernated: boolean) => void;
   addBoardTab: (name?: string) => void;
+  addViewTabOfCurrentCanvas: () => void;
   closeBoardTab: (id: string) => void;
   setActiveBoardTabId: (id: string) => void;
   renameBoardTab: (id: string, name: string) => void;
@@ -403,12 +406,23 @@ function persistNow(state: CanvasState): Promise<void> {
 }
 
 function scheduleSave(get: () => CanvasState) {
-  // When in 30-min Auto-Save mode, never block sketching with background saves!
-  if (get().autoSaveMode === '30min') return;
+  // Always persist crash-recovery state to IndexedDB on idle so a crash never loses artwork!
   if (saveTimer) clearTimeout(saveTimer);
+  const delay = get().autoSaveMode === 'instant' ? 1200 : 2800;
   saveTimer = setTimeout(() => {
-    void persistNow(get());
-  }, 1800);
+    const run = () => {
+      void persistNow(get());
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (
+        window as unknown as {
+          requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => void;
+        }
+      ).requestIdleCallback(run, { timeout: 2000 });
+    } else {
+      run();
+    }
+  }, delay);
 }
 
 export const useCanvasStore = create<CanvasState>((set, get) => ({
@@ -422,7 +436,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   studioFolders: [],
   isSaving: false,
   activeTab: 'canvas',
-  boardTabs: [{ id: DEFAULT_BOARD_ID, name: 'My Studio Board' }],
+  boardTabs: [{ id: DEFAULT_BOARD_ID, boardId: DEFAULT_BOARD_ID, name: 'My Studio Board' }],
   activeBoardTabId: DEFAULT_BOARD_ID,
   isBrowserSplit: false,
   browserSplitRatio: 0.38,
@@ -484,7 +498,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     try {
       const [saved, allBoards, allFolders] = await Promise.all([
         loadBoard(),
-        listBoards(),
+        listBoardSummaries(),
         listStudioFolders(),
       ]);
       set({
@@ -525,7 +539,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           boardFolderId: saved.folderId ?? null,
           boardFilePath: saved.filePath ?? null,
           boardThumbnailUrl: saved.thumbnailUrl ?? null,
-          boardTabs: [{ id: targetBoardId, name: saved.name || 'My Studio Board' }],
+          boardTabs: [{ id: targetBoardId, boardId: targetBoardId, name: saved.name || 'My Studio Board' }],
           activeBoardTabId: targetBoardId,
           items: loadedItems,
           strokes: Array.isArray(saved.strokes) ? saved.strokes : [],
@@ -573,7 +587,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   refreshBoardsList: async () => {
-    const boards = await listBoards();
+    const boards = await listBoardSummaries();
     set({ boardsList: boards });
   },
 
@@ -611,6 +625,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         : DEFAULT_LAYERS;
 
     const activeId = loadedLayers[loadedLayers.length - 1].id;
+    const curTabs = get().boardTabs;
+    const existingTab = curTabs.find((t) => (t.boardId ?? t.id) === saved.id && !t.isViewClone);
+    const nextTabId = existingTab ? existingTab.id : saved.id;
+    const nextBoardTabs = existingTab
+      ? curTabs.map((t) => (t.id === existingTab.id ? { ...t, name: saved.name || 'Untitled Board' } : t))
+      : [...curTabs, { id: saved.id, boardId: saved.id, name: saved.name || 'Untitled Board' }];
+
     set({
       boardId: saved.id,
       boardName: saved.name || 'Untitled Board',
@@ -638,8 +659,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       allowPenToType: saved.allowPenToType ?? false,
       autoSaveMode: saved.autoSaveMode ?? '30min',
       activeTab: 'canvas',
-      boardTabs: [{ id: saved.id, name: saved.name || 'Untitled Board' }],
-      activeBoardTabId: saved.id,
+      boardTabs: nextBoardTabs,
+      activeBoardTabId: nextTabId,
     });
 
     await setActiveBoardId(saved.id);
@@ -722,7 +743,6 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const s = get();
     try {
       set({ isSaving: true });
-      const handleToUse = saveAs ? undefined : s.boardFileHandle;
       const result = await saveSparkieFile(
         {
           id: s.boardId,
@@ -739,7 +759,11 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
           stabilization: s.stabilization,
           showDotGrid: s.showDotGrid,
         },
-        handleToUse
+        {
+          existingHandle: saveAs ? undefined : s.boardFileHandle,
+          existingPath: saveAs ? null : s.boardFilePath,
+          saveAs,
+        }
       );
 
       set({
@@ -749,7 +773,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       });
       await persistNow(get());
       await get().refreshBoardsList();
-      get().showToast(`Saved "${result.fileName}" ✦`);
+      get().showToast(`Saved "${result.displayName}" ✦`);
     } catch (err: any) {
       set({ isSaving: false });
       if (err?.message !== 'Save cancelled') {
@@ -773,8 +797,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     await persistNow(get());
 
     const boardId = project.board.id || `board-${Date.now().toString(36)}`;
-    const boardName =
-      project.board.name || fileName?.replace(/\.sparkie$/i, '') || 'Imported Board';
+    const cleanFileName = fileName ? getDisplayFileName(fileName).replace(/\.sparkie$/i, '') : '';
+    const boardName = project.board.name || cleanFileName || 'Imported Board';
 
     const hasFolders = Array.isArray(project.folders) && project.folders.length > 0;
     const loadedFolders = hasFolders ? project.folders : DEFAULT_FOLDERS;
@@ -1522,47 +1546,83 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({ browserSplitRatio: Math.max(0.18, Math.min(0.82, browserSplitRatio)) }),
   setBrowserIsHibernated: (browserIsHibernated) => set({ browserIsHibernated }),
   addBoardTab: (name) => {
-    const nextIndex = get().boardTabs.length + 1;
-    const newId = `board-${uid()}`;
+    void get().createNewBoard(name || undefined, null);
+  },
+  addViewTabOfCurrentCanvas: () => {
+    const s = get();
+    const viewCount =
+      s.boardTabs.filter((t) => (t.boardId ?? t.id) === s.boardId).length + 1;
+    const newTabId = `view-${uid()}`;
     const newTab: BoardTab = {
-      id: newId,
-      name: name?.trim() || `Studio Board ${nextIndex}`,
+      id: newTabId,
+      boardId: s.boardId,
+      name: `${s.boardName} (View ${viewCount})`,
+      isViewClone: true,
+      savedViewport: { ...s.viewport },
     };
-    set((s) => ({
-      boardTabs: [...s.boardTabs, newTab],
-      activeBoardTabId: newId,
-      boardName: newTab.name,
+    set((curr) => ({
+      boardTabs: [
+        ...curr.boardTabs.map((t) =>
+          t.id === curr.activeBoardTabId ? { ...t, savedViewport: { ...curr.viewport } } : t
+        ),
+        newTab,
+      ],
+      activeBoardTabId: newTabId,
       activeTab: 'canvas',
     }));
+    get().showToast(`Opened new view of "${s.boardName}"`);
   },
   closeBoardTab: (id) => {
-    const tabs = get().boardTabs;
+    const s = get();
+    const tabs = s.boardTabs;
     if (tabs.length <= 1) return;
     const nextTabs = tabs.filter((t) => t.id !== id);
-    let nextActive = get().activeBoardTabId;
-    if (nextActive === id) {
+    let nextActive = s.activeBoardTabId;
+    const wasActive = nextActive === id;
+    if (wasActive) {
       nextActive = nextTabs[nextTabs.length - 1].id;
     }
-    const activeTabObj = nextTabs.find((t) => t.id === nextActive);
-    set({
-      boardTabs: nextTabs,
-      activeBoardTabId: nextActive,
-      boardName: activeTabObj?.name || 'My Studio Board',
-    });
+    set({ boardTabs: nextTabs });
+    if (wasActive) {
+      get().setActiveBoardTabId(nextActive);
+    }
   },
-  setActiveBoardTabId: (activeBoardTabId) => {
-    const tab = get().boardTabs.find((t) => t.id === activeBoardTabId);
-    set({
-      activeBoardTabId,
-      activeTab: 'canvas',
-      boardName: tab?.name ?? get().boardName,
-    });
+  setActiveBoardTabId: (targetTabId) => {
+    const s = get();
+    const tab = s.boardTabs.find((t) => t.id === targetTabId);
+    if (!tab) return;
+
+    // Save current tab's viewport before switching
+    const updatedTabs = s.boardTabs.map((t) =>
+      t.id === s.activeBoardTabId ? { ...t, savedViewport: { ...s.viewport } } : t
+    );
+
+    const targetBoardId = tab.boardId ?? tab.id;
+    if (targetBoardId !== s.boardId) {
+      set({ boardTabs: updatedTabs, activeBoardTabId: targetTabId, activeTab: 'canvas' });
+      void get().loadBoardById(targetBoardId);
+    } else {
+      set({
+        boardTabs: updatedTabs,
+        activeBoardTabId: targetTabId,
+        activeTab: 'canvas',
+        viewport: tab.savedViewport ? { ...tab.savedViewport } : s.viewport,
+      });
+    }
   },
   renameBoardTab: (id, name) => {
-    set((s) => ({
-      boardTabs: s.boardTabs.map((t) => (t.id === id ? { ...t, name } : t)),
-      boardName: s.activeBoardTabId === id ? name : s.boardName,
+    const trimmed = name.trim() || 'Untitled Board';
+    const s = get();
+    const target = s.boardTabs.find((t) => t.id === id);
+    set((curr) => ({
+      boardTabs: curr.boardTabs.map((t) => (t.id === id ? { ...t, name: trimmed } : t)),
+      boardName:
+        curr.activeBoardTabId === id && !target?.isViewClone ? trimmed : curr.boardName,
     }));
+    if (target && !target.isViewClone) {
+      const targetBoardId = target.boardId ?? target.id;
+      void get().renameBoardById(targetBoardId, trimmed);
+    }
   },
 
   setActiveTab: (activeTab) => set({ activeTab }),

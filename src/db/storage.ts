@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type {
+  BoardSummary,
   CanvasItem,
   Layer,
   LayerFolder,
@@ -124,6 +125,35 @@ export async function saveBoard(
 export async function listBoards(): Promise<BoardRecord[]> {
   try {
     return await db.boards.orderBy('updatedAt').reverse().toArray();
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Lightweight board metadata list (omits heavy image items & strokes arrays from memory
+ * to prevent V8 OOM crashes when users have multiple image-heavy boards).
+ */
+export async function listBoardSummaries(): Promise<BoardSummary[]> {
+  try {
+    const summaries: BoardSummary[] = [];
+    await db.boards
+      .orderBy('updatedAt')
+      .reverse()
+      .each((b) => {
+        summaries.push({
+          id: b.id,
+          name: b.name || 'Untitled Board',
+          folderId: b.folderId ?? null,
+          filePath: b.filePath ?? null,
+          thumbnailUrl: b.thumbnailUrl,
+          itemCount: Array.isArray(b.items) ? b.items.length : 0,
+          strokeCount: Array.isArray(b.strokes) ? b.strokes.length : 0,
+          updatedAt: b.updatedAt,
+          createdAt: b.createdAt,
+        });
+      });
+    return summaries;
   } catch {
     return [];
   }
