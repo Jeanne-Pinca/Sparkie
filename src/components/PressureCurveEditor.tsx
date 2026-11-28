@@ -10,15 +10,26 @@ const PRESETS: { label: string; curve: [number, number, number, number] }[] = [
 
 interface PressureCurveEditorProps {
   compact?: boolean;
+  value?: [number, number, number, number];
+  onChange?: (curve: [number, number, number, number]) => void;
+  hideToggles?: boolean;
 }
 
-export const PressureCurveEditor: React.FC<PressureCurveEditorProps> = ({ compact = false }) => {
-  const pressureCurve = useCanvasStore((s) => s.pressureCurve);
+export const PressureCurveEditor: React.FC<PressureCurveEditorProps> = ({
+  compact = false,
+  value,
+  onChange,
+  hideToggles = false,
+}) => {
+  const storeCurve = useCanvasStore((s) => s.pressureCurve);
   const pressureAffectsSize = useCanvasStore((s) => s.pressureAffectsSize);
   const pressureAffectsOpacity = useCanvasStore((s) => s.pressureAffectsOpacity);
-  const setPressureCurve = useCanvasStore((s) => s.setPressureCurve);
+  const setStoreCurve = useCanvasStore((s) => s.setPressureCurve);
   const togglePressureAffectsSize = useCanvasStore((s) => s.togglePressureAffectsSize);
   const togglePressureAffectsOpacity = useCanvasStore((s) => s.togglePressureAffectsOpacity);
+
+  const pressureCurve = value ?? storeCurve;
+  const setPressureCurve = onChange ?? setStoreCurve;
 
   const svgRef = useRef<SVGSVGElement>(null);
   const draggingHandle = useRef<1 | 2 | null>(null);
@@ -181,33 +192,35 @@ export const PressureCurveEditor: React.FC<PressureCurveEditorProps> = ({ compac
         ))}
       </div>
 
-      {/* Pen Pressure Dynamics Toggles */}
-      <div className="grid grid-cols-2 gap-1.5 text-[10px]">
-        <label
-          className="flex items-center justify-between px-2 py-1 rounded-lg border cursor-pointer"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <span>Size</span>
-          <input
-            type="checkbox"
-            checked={pressureAffectsSize}
-            onChange={togglePressureAffectsSize}
-            className="w-3.5 h-3.5 accent-[var(--accent)]"
-          />
-        </label>
-        <label
-          className="flex items-center justify-between px-2 py-1 rounded-lg border cursor-pointer"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <span>Opacity</span>
-          <input
-            type="checkbox"
-            checked={pressureAffectsOpacity}
-            onChange={togglePressureAffectsOpacity}
-            className="w-3.5 h-3.5 accent-[var(--accent)]"
-          />
-        </label>
-      </div>
+      {/* Pen Pressure Dynamics Toggles (hidden when embedded in per-parameter Dynamics) */}
+      {!hideToggles && (
+        <div className="grid grid-cols-2 gap-1.5 text-[10px]">
+          <label
+            className="flex items-center justify-between px-2 py-1 rounded-lg border cursor-pointer"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <span>Size</span>
+            <input
+              type="checkbox"
+              checked={pressureAffectsSize}
+              onChange={togglePressureAffectsSize}
+              className="w-3.5 h-3.5 accent-[var(--accent)]"
+            />
+          </label>
+          <label
+            className="flex items-center justify-between px-2 py-1 rounded-lg border cursor-pointer"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
+            <span>Opacity</span>
+            <input
+              type="checkbox"
+              checked={pressureAffectsOpacity}
+              onChange={togglePressureAffectsOpacity}
+              className="w-3.5 h-3.5 accent-[var(--accent)]"
+            />
+          </label>
+        </div>
+      )}
     </div>
   );
 };

@@ -42,9 +42,15 @@ export const App: React.FC = () => {
   useEffect(() => {
     setActivePressureConfig(pressureCurve, pressureAffectsSize, pressureAffectsOpacity, {
       sizeMin: sizeDynamics.minValue,
+      sizeVelocity: sizeDynamics.velocity,
+      sizeCurve: sizeDynamics.curve,
       opacityMin: opacityDynamics.minValue,
+      opacityVelocity: opacityDynamics.velocity,
+      opacityCurve: opacityDynamics.curve,
       densityPressure: densityDynamics.penPressure,
+      densityVelocity: densityDynamics.velocity,
       densityMin: densityDynamics.minValue,
+      densityCurve: densityDynamics.curve,
     });
   }, [
     pressureCurve,

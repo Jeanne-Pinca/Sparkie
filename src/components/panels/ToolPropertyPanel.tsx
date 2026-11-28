@@ -199,6 +199,16 @@ export const ToolPropertyPanel: React.FC = () => {
           className="w-full accent-[var(--accent)] h-1 cursor-pointer"
         />
       </div>
+      {(cfg.penPressure || cfg.velocity) && (
+        <div className="pt-1">
+          <PressureCurveEditor
+            compact
+            hideToggles
+            value={cfg.curve}
+            onChange={(curve) => onChange({ curve })}
+          />
+        </div>
+      )}
     </div>
   );
 
@@ -426,25 +436,24 @@ export const ToolPropertyPanel: React.FC = () => {
                 <span style={{ color: 'var(--text-muted)' }}>Brush Size</span>
                 <div className="flex items-center gap-1.5">
                   <span className="font-mono font-semibold">{brushSize}px</span>
-                  {isBrush && renderDynamicsToggle('size', sizeDynamics)}
+                  {renderDynamicsToggle('size', sizeDynamics)}
                 </div>
               </div>
               <input
                 type="range"
                 min={1}
-                max={40}
+                max={300}
                 value={brushSize}
                 onChange={(e) => setBrushSize(Number(e.target.value))}
                 className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
               />
-              {isBrush &&
-                openDynamics === 'size' &&
+              {openDynamics === 'size' &&
                 renderDynamicsInlinePopover(sizeDynamics, setSizeDynamics)}
             </div>
           )}
 
-          {/* Opacity */}
-          {isBrush && isPropVisible('opacity') && (
+          {/* Opacity (Brushes & Soft/Kneaded Eraser) */}
+          {(isBrush || tool === 'eraser') && isPropVisible('opacity') && (
             <div className="flex flex-col gap-0.5">
               <div className="flex justify-between items-center text-[10px]">
                 <span style={{ color: 'var(--text-muted)' }}>Opacity</span>
@@ -455,7 +464,7 @@ export const ToolPropertyPanel: React.FC = () => {
               </div>
               <input
                 type="range"
-                min={10}
+                min={5}
                 max={100}
                 value={Math.round(brushOpacity * 100)}
                 onChange={(e) => setBrushOpacity(Number(e.target.value) / 100)}
@@ -466,8 +475,8 @@ export const ToolPropertyPanel: React.FC = () => {
             </div>
           )}
 
-          {/* CSP Brush Density */}
-          {isBrush && isPropVisible('density') && (
+          {/* CSP Brush Density (Brushes & Eraser) */}
+          {(isBrush || tool === 'eraser') && isPropVisible('density') && (
             <div className="flex flex-col gap-0.5">
               <div className="flex justify-between items-center text-[10px]">
                 <span style={{ color: 'var(--text-muted)' }}>Brush Density</span>
@@ -489,11 +498,13 @@ export const ToolPropertyPanel: React.FC = () => {
             </div>
           )}
 
-          {/* Hardness */}
-          {isBrush && isPropVisible('hardness') && (tool === 'soft' || tool === 'denseSketch') && (
+          {/* Hardness (Soft Brush, Dense Sketch & Soft/Hard Eraser) */}
+          {isPropVisible('hardness') && (tool === 'soft' || tool === 'denseSketch' || tool === 'eraser') && (
             <div className="flex flex-col gap-0.5">
               <div className="flex justify-between text-[10px]">
-                <span style={{ color: 'var(--text-muted)' }}>Hardness</span>
+                <span style={{ color: 'var(--text-muted)' }}>
+                  {tool === 'eraser' ? 'Softness / Hardness' : 'Hardness'}
+                </span>
                 <span className="font-mono font-semibold">{Math.round(brushHardness * 100)}%</span>
               </div>
               <input

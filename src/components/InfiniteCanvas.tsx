@@ -993,8 +993,9 @@ export const InfiniteCanvas: React.FC = () => {
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
     if (e.ctrlKey && e.altKey) {
-      const delta = e.deltaY < 0 ? 2 : -2;
-      setBrushSize(Math.min(40, Math.max(1, brushSize + delta)));
+      const step = brushSize >= 60 ? 10 : brushSize >= 20 ? 4 : 2;
+      const delta = e.deltaY < 0 ? step : -step;
+      setBrushSize(Math.min(300, Math.max(1, brushSize + delta)));
       return;
     }
     const rect = containerRef.current?.getBoundingClientRect();
@@ -1208,10 +1209,12 @@ export const InfiniteCanvas: React.FC = () => {
       activeStrokeRef.current = {
         id: `er-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         layerId: activeLayerId,
-        brush: 'fountain',
+        brush: 'soft',
         color: '#000000',
         size: brushSize,
-        opacity: 1,
+        opacity: brushOpacity,
+        density: brushDensity,
+        hardness: brushHardness,
         points: [[world.x, world.y, initialPressure]],
         isPen,
         isEraser: true,
@@ -1446,11 +1449,12 @@ export const InfiniteCanvas: React.FC = () => {
 
     if (brushResizeRef.current) {
       e.stopPropagation();
-      // Support BOTH X (left/right) and Y (up/down) drag for natural brush resizing
+      // Support BOTH X (left/right) and Y (up/down) drag for natural brush resizing up to 300px
       const dx = e.clientX - brushResizeRef.current.startX;
       const dy = brushResizeRef.current.startY - e.clientY;
       const delta = dx + dy;
-      const nextSize = Math.min(40, Math.max(1, Math.round(brushResizeRef.current.origSize + delta / 5)));
+      const speed = brushResizeRef.current.origSize >= 60 ? 1.2 : 0.45;
+      const nextSize = Math.min(300, Math.max(1, Math.round(brushResizeRef.current.origSize + delta * speed)));
       setBrushSize(nextSize);
       setResizingBrush({
         x: brushResizeRef.current.anchorX,
@@ -1756,7 +1760,16 @@ export const InfiniteCanvas: React.FC = () => {
             } else {
               const eraseWidth =
                 stroke.brush === 'highlighter' ? Math.max(12, stroke.size * 2.6) : stroke.size;
-              drawEraserSegment(ctx, eraseWidth, pts[i - 1], pts[i]);
+              drawEraserSegment(
+                ctx,
+                eraseWidth,
+                pts[i - 1],
+                pts[i],
+                stroke.opacity ?? 1,
+                stroke.density ?? 1,
+                stroke.hardness ?? 0.85,
+                stroke.isPen
+              );
             }
           }
           ctx.restore();

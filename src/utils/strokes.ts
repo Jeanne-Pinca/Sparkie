@@ -177,14 +177,20 @@ function grainNoise(seed: number): number {
   return x - Math.floor(x);
 }
 
-/** Live global CSP Pen Pressure Curve & Dynamics configuration (updated from store) */
+/** Live global CSP Pen Pressure Curve & Per-Parameter Dynamics configuration (updated from store) */
 let activePressureCurve: [number, number, number, number] = [0.25, 0.35, 0.75, 0.85];
 let activePressureAffectsSize = true;
 let activePressureAffectsOpacity = true;
-let activeSizeMin = 0.15;
-let activeOpacityMin = 0.25;
+let activeSizeMin = 0.12;
+let activeSizeVelocity = false;
+let activeSizeCurve: [number, number, number, number] | null = null;
+let activeOpacityMin = 0.2;
+let activeOpacityVelocity = false;
+let activeOpacityCurve: [number, number, number, number] | null = null;
 let activeDensityPressure = false;
-let activeDensityMin = 0.4;
+let activeDensityVelocity = false;
+let activeDensityMin = 0.35;
+let activeDensityCurve: [number, number, number, number] | null = null;
 
 export function setActivePressureConfig(
   curve: [number, number, number, number],
@@ -192,9 +198,15 @@ export function setActivePressureConfig(
   affectsOpacity: boolean,
   dynamics?: {
     sizeMin?: number;
+    sizeVelocity?: boolean;
+    sizeCurve?: [number, number, number, number];
     opacityMin?: number;
+    opacityVelocity?: boolean;
+    opacityCurve?: [number, number, number, number];
     densityPressure?: boolean;
+    densityVelocity?: boolean;
     densityMin?: number;
+    densityCurve?: [number, number, number, number];
   }
 ): void {
   activePressureCurve = curve;
@@ -202,9 +214,15 @@ export function setActivePressureConfig(
   activePressureAffectsOpacity = affectsOpacity;
   if (dynamics) {
     if (typeof dynamics.sizeMin === 'number') activeSizeMin = dynamics.sizeMin;
+    if (typeof dynamics.sizeVelocity === 'boolean') activeSizeVelocity = dynamics.sizeVelocity;
+    activeSizeCurve = dynamics.sizeCurve ?? null;
     if (typeof dynamics.opacityMin === 'number') activeOpacityMin = dynamics.opacityMin;
+    if (typeof dynamics.opacityVelocity === 'boolean') activeOpacityVelocity = dynamics.opacityVelocity;
+    activeOpacityCurve = dynamics.opacityCurve ?? null;
     if (typeof dynamics.densityPressure === 'boolean') activeDensityPressure = dynamics.densityPressure;
+    if (typeof dynamics.densityVelocity === 'boolean') activeDensityVelocity = dynamics.densityVelocity;
     if (typeof dynamics.densityMin === 'number') activeDensityMin = dynamics.densityMin;
+    activeDensityCurve = dynamics.densityCurve ?? null;
   }
 }
 
@@ -236,24 +254,70 @@ export function shapePressure(raw: number): number {
   return evaluatePressureCurve(raw, activePressureCurve);
 }
 
-function getSizePressure(raw: number, isPen: boolean | undefined, fallback = 0.78): number {
-  if (!isPen) return fallback;
-  if (!activePressureAffectsSize) return 0.85;
-  const shaped = shapePressure(raw);
-  return activeSizeMin + shaped * (1 - activeSizeMin);
+function computeNormalizedVelocity(dist: number, size: number): number {
+  // Normalized 0..1 stroke speed (0 = slow/deliberate, 1 = fast flick)
+  const ref = Math.max(8, size * 0.65);
+  return Math.min(1, dist / (ref * 2.2));
 }
 
-function getOpacityPressure(raw: number, isPen: boolean | undefined, fallback = 0.78): number {
-  if (!isPen) return fallback;
-  if (!activePressureAffectsOpacity) return 0.92;
-  const shaped = shapePressure(raw);
-  return activeOpacityMin + shaped * (1 - activeOpacityMin);
+function getSizePressure(
+  raw: number,
+  isPen: boolean | undefined,
+  fallback = 0.85,
+  velocity = 0
+): number {
+  let factor = 1;
+  const curve = activeSizeCurve ?? activePressureCurve;
+  if (activePressureAffectsSize) {
+    const pInput = isPen ? raw : fallback;
+    factor *= evaluatePressureCurve(pInput, curve);
+  }
+  if (activeSizeVelocity) {
+    // Faster flicks smoothly thin the stroke!
+    const velFactor = Math.max(0.05, 1 - velocity * 0.82);
+    factor *= evaluatePressureCurve(velFactor, curve);
+  }
+  if (!activePressureAffectsSize && !activeSizeVelocity) return 1;
+  return activeSizeMin + factor * (1 - activeSizeMin);
 }
 
-export function getDensityPressure(raw: number, isPen: boolean | undefined): number {
-  if (!isPen || !activeDensityPressure) return 1;
-  const shaped = shapePressure(raw);
-  return activeDensityMin + shaped * (1 - activeDensityMin);
+function getOpacityPressure(
+  raw: number,
+  isPen: boolean | undefined,
+  fallback = 0.85,
+  velocity = 0
+): number {
+  let factor = 1;
+  const curve = activeOpacityCurve ?? activePressureCurve;
+  if (activePressureAffectsOpacity) {
+    const pInput = isPen ? raw : fallback;
+    factor *= evaluatePressureCurve(pInput, curve);
+  }
+  if (activeOpacityVelocity) {
+    const velFactor = Math.max(0.05, 1 - velocity * 0.82);
+    factor *= evaluatePressureCurve(velFactor, curve);
+  }
+  if (!activePressureAffectsOpacity && !activeOpacityVelocity) return 1;
+  return activeOpacityMin + factor * (1 - activeOpacityMin);
+}
+
+export function getDensityPressure(
+  raw: number,
+  isPen: boolean | undefined,
+  velocity = 0
+): number {
+  let factor = 1;
+  const curve = activeDensityCurve ?? activePressureCurve;
+  if (activeDensityPressure) {
+    const pInput = isPen ? raw : 0.85;
+    factor *= evaluatePressureCurve(pInput, curve);
+  }
+  if (activeDensityVelocity) {
+    const velFactor = Math.max(0.05, 1 - velocity * 0.82);
+    factor *= evaluatePressureCurve(velFactor, curve);
+  }
+  if (!activeDensityPressure && !activeDensityVelocity) return 1;
+  return activeDensityMin + factor * (1 - activeDensityMin);
 }
 
 /**
@@ -453,6 +517,7 @@ export function drawDenseSketchSegment(
   const baseRadius = Math.max(2.2, size * 0.62);
   const spacing = Math.max(1.2, baseRadius * 0.22);
   const steps = Math.max(1, Math.ceil(dist / spacing));
+  const vel = computeNormalizedVelocity(dist, size);
 
   const [r0, g0, b0] = hexToRgb(color0);
   const [r1, g1, b1] = hexToRgb(color1);
@@ -462,9 +527,10 @@ export function drawDenseSketchSegment(
     const px = x0 + dx * t;
     const py = y0 + dy * t;
     const rawP = pr0 + (pr1 - pr0) * t;
-    const pSize = getSizePressure(rawP, isPen, 0.72);
-    const pOp = getOpacityPressure(rawP, isPen, 0.72);
-    const radius = Math.max(1.3, baseRadius * (0.24 + pSize * 0.78) * taperScale);
+    const pSize = getSizePressure(rawP, isPen, 0.82, vel);
+    const pOp = getOpacityPressure(rawP, isPen, 0.82, vel);
+    const pDen = getDensityPressure(rawP, isPen, vel);
+    const radius = Math.max(0.8, baseRadius * pSize * taperScale);
 
     const mr = r0 + (r1 - r0) * t;
     const mg = g0 + (g1 - g0) * t;
@@ -473,8 +539,8 @@ export function drawDenseSketchSegment(
 
     const randAngle = grainNoise(segIndex * 41 + s * 13) * Math.PI * 2;
     const alpha = Math.min(
-      0.88,
-      (0.08 + Math.pow(pOp, 1.45) * 0.65) * opacity * density * taperScale
+      0.9,
+      (0.04 + Math.pow(pOp, 1.35) * 0.72) * opacity * density * pDen * taperScale
     );
 
     ctx.save();
@@ -519,14 +585,19 @@ export function drawBallpointSegment(
     ? [(p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2, (p1[2] + p2[2]) / 2]
     : p1;
 
-  const avgP = isPen ? shapePressure((start[2] + p1[2] + end[2]) / 3) : 0.78;
-  const width = Math.max(1.2, size * (0.42 + avgP * 0.58));
+  const segDist = Math.hypot(end[0] - start[0], end[1] - start[1]);
+  const vel = computeNormalizedVelocity(segDist, size);
+  const rawAvgP = (start[2] + p1[2] + end[2]) / 3;
+  const pSize = getSizePressure(rawAvgP, isPen, 0.85, vel);
+  const pOp = getOpacityPressure(rawAvgP, isPen, 0.85, vel);
+  const pDen = getDensityPressure(rawAvgP, isPen, vel);
+  const width = Math.max(0.8, size * pSize);
 
   ctx.strokeStyle = color;
   ctx.lineWidth = width;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.globalAlpha = Math.min(1, (0.55 + avgP * 0.45) * opacity * (0.2 + density * 0.8));
+  ctx.globalAlpha = Math.min(1, pOp * opacity * (0.15 + density * pDen * 0.85));
 
   ctx.beginPath();
   ctx.moveTo(start[0], start[1]);
@@ -608,6 +679,7 @@ export function drawSoftBrushSegment(
 
   const spacing = Math.max(1.6, baseRadius * 0.28);
   const steps = Math.max(1, Math.ceil(dist / spacing));
+  const vel = computeNormalizedVelocity(dist, size);
   const tip = getSoftBrushTip(color, hardness);
 
   for (let s = 0; s <= steps; s++) {
@@ -619,13 +691,14 @@ export function drawSoftBrushSegment(
           start[1] + (end[1] - start[1]) * t,
           start[2] + (end[2] - start[2]) * t,
         ];
-    const p = Math.min(1, Math.max(0.02, isPen ? rawP : 0.72));
-    const radius = Math.max(1.4, baseRadius * (0.2 + p * 0.8));
-    // Strong quadratic-plus opacity pressure curve (p^2.3) scaled by CSP Brush Density!
-    const opacityCurve = Math.pow(p, 2.3);
+    const pSize = getSizePressure(rawP, isPen, 0.85, vel);
+    const pOp = getOpacityPressure(rawP, isPen, 0.85, vel);
+    const pDen = getDensityPressure(rawP, isPen, vel);
+    const radius = Math.max(1, baseRadius * pSize);
+    const opacityCurve = Math.pow(pOp, 1.8);
     ctx.globalAlpha = Math.min(
-      0.72,
-      (0.004 + opacityCurve * 0.45) * (0.6 + hardness * 0.4) * opacity * density
+      0.85,
+      (0.01 + opacityCurve * 0.55) * (0.55 + hardness * 0.45) * opacity * density * pDen
     );
     ctx.drawImage(tip, px - radius, py - radius, radius * 2, radius * 2);
   }
@@ -661,6 +734,7 @@ export function drawOilBrushSegment(
   // Slightly wider spacing so crisp overlapping impasto edges & woven canvas texture stay visible!
   const spacing = Math.max(2.2, baseRadius * 0.28);
   const steps = Math.max(1, Math.ceil(dist / spacing));
+  const vel = computeNormalizedVelocity(dist, size);
 
   const [r0, g0, b0] = hexToRgb(color0);
   const [r1, g1, b1] = hexToRgb(color1);
@@ -670,9 +744,10 @@ export function drawOilBrushSegment(
     const px = x0 + dx * t;
     const py = y0 + dy * t;
     const rawP = pr0 + (pr1 - pr0) * t;
-    const pSize = getSizePressure(rawP, isPen, 0.78);
-    const pOp = getOpacityPressure(rawP, isPen, 0.78);
-    const radius = Math.max(2.2, baseRadius * (0.35 + pSize * 0.72));
+    const pSize = getSizePressure(rawP, isPen, 0.85, vel);
+    const pOp = getOpacityPressure(rawP, isPen, 0.85, vel);
+    const pDen = getDensityPressure(rawP, isPen, vel);
+    const radius = Math.max(1.2, baseRadius * pSize);
 
     const mr = r0 + (r1 - r0) * t;
     const mg = g0 + (g1 - g0) * t;
@@ -680,7 +755,7 @@ export function drawOilBrushSegment(
     const tip = getOilBrushTip(rgbToHex(mr, mg, mb), textureGrain);
 
     const jitter = (grainNoise(segIndex * 29 + s * 7) - 0.5) * 0.35 * Math.PI;
-    const alpha = Math.min(0.86, (0.14 + Math.pow(pOp, 1.3) * 0.56) * opacity * density);
+    const alpha = Math.min(0.88, (0.06 + Math.pow(pOp, 1.3) * 0.65) * opacity * density * pDen);
 
     ctx.save();
     ctx.translate(px, py);
@@ -695,18 +770,52 @@ export function drawEraserSegment(
   ctx: CanvasRenderingContext2D,
   size: number,
   p0: StrokePoint,
-  p1: StrokePoint
+  p1: StrokePoint,
+  opacity = 1,
+  density = 1,
+  hardness = 0.85,
+  isPen?: boolean
 ): void {
+  const [x0, y0, pr0] = p0;
+  const [x1, y1, pr1] = p1;
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dist = Math.hypot(dx, dy);
+  const vel = computeNormalizedVelocity(dist, size);
+
   ctx.save();
   ctx.globalCompositeOperation = 'destination-out';
-  ctx.strokeStyle = 'rgba(0,0,0,1)';
-  ctx.lineWidth = Math.max(4, size);
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  ctx.beginPath();
-  ctx.moveTo(p0[0], p0[1]);
-  ctx.lineTo(p1[0], p1[1]);
-  ctx.stroke();
+
+  // Hard 100% crisp eraser fast-path vs Soft / Kneaded radial-tip eraser
+  if (hardness >= 0.95 && opacity >= 0.98 && density >= 0.98) {
+    const pSize = getSizePressure((pr0 + pr1) / 2, isPen, 1, vel);
+    ctx.strokeStyle = 'rgba(0,0,0,1)';
+    ctx.lineWidth = Math.max(2, size * pSize);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+  } else {
+    const baseRadius = Math.max(2, size * 0.55);
+    const spacing = Math.max(1.5, baseRadius * 0.26);
+    const steps = Math.max(1, Math.ceil(dist / spacing));
+    const tip = getSoftBrushTip('#000000', hardness);
+
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const px = x0 + dx * t;
+      const py = y0 + dy * t;
+      const rawP = pr0 + (pr1 - pr0) * t;
+      const pSize = getSizePressure(rawP, isPen, 1, vel);
+      const pOp = getOpacityPressure(rawP, isPen, 1, vel);
+      const radius = Math.max(1.2, baseRadius * pSize);
+      ctx.globalAlpha = Math.min(1, pOp * opacity * density * (0.45 + hardness * 0.55));
+      ctx.drawImage(tip, px - radius, py - radius, radius * 2, radius * 2);
+    }
+  }
+
   ctx.restore();
 }
 

@@ -141,6 +141,16 @@ export const SubToolDetailModal: React.FC<SubToolDetailModalProps> = ({
           className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
         />
       </div>
+      {(cfg.penPressure || cfg.velocity) && (
+        <div className="pt-1">
+          <PressureCurveEditor
+            compact
+            hideToggles
+            value={cfg.curve}
+            onChange={(curve) => onChange({ curve })}
+          />
+        </div>
+      )}
     </div>
   );
 
@@ -238,7 +248,7 @@ export const SubToolDetailModal: React.FC<SubToolDetailModalProps> = ({
                     <input
                       type="range"
                       min={1}
-                      max={40}
+                      max={300}
                       value={brushSize}
                       onChange={(e) => setBrushSize(Number(e.target.value))}
                       className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"

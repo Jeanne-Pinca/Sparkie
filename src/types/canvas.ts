@@ -14,6 +14,8 @@ export interface BrushDynamicsConfig {
   velocity: boolean;
   /** Minimum value 0..1 when pressure is lightest */
   minValue: number;
+  /** Per-parameter cubic Bezier response curve [x1, y1, x2, y2] */
+  curve?: [number, number, number, number];
 }
 
 export type ToolPropId =

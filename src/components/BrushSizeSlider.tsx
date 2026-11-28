@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useCanvasStore } from '../store/useCanvasStore';
 
 const MIN_SIZE = 1;
-const MAX_SIZE = 40;
+const MAX_SIZE = 300;
 
 /**
  * Procreate-style floating vertical brush size slider on the right edge.
