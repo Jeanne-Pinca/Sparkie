@@ -339,7 +339,7 @@ function getSoftBrushTip(color: string, hardness: number): HTMLCanvasElement {
     if (firstKey) softTipCache.delete(firstKey);
   }
 
-  const size = 64;
+  const size = 128;
   const half = size / 2;
   const tip = document.createElement('canvas');
   tip.width = size;
@@ -347,13 +347,45 @@ function getSoftBrushTip(color: string, hardness: number): HTMLCanvasElement {
   const tCtx = tip.getContext('2d');
   if (tCtx) {
     const [r, g, b] = hexToRgb(color);
-    const hStop = Math.min(0.95, Math.max(0, hBucket * 0.92));
-    const grad = tCtx.createRadialGradient(half, half, half * hStop, half, half, half);
-    grad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 1)`);
-    grad.addColorStop(0.65, `rgba(${r}, ${g}, ${b}, 0.35)`);
-    grad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-    tCtx.fillStyle = grad;
-    tCtx.fillRect(0, 0, size, size);
+    const img = tCtx.createImageData(size, size);
+    const data = img.data;
+    const hStop = Math.min(0.96, Math.max(0, hBucket * 0.94));
+    // 4x4 Bayer ordered dithering matrix (eliminates 8-bit concentric rainbow/color banding on large airbrushes!)
+    const bayer = [
+      0, 8, 2, 10,
+      12, 4, 14, 6,
+      3, 11, 1, 9,
+      15, 7, 13, 5,
+    ];
+
+    for (let y = 0; y < size; y++) {
+      const dy = (y + 0.5 - half) / half;
+      const dySq = dy * dy;
+      for (let x = 0; x < size; x++) {
+        const dx = (x + 0.5 - half) / half;
+        const dist = Math.sqrt(dx * dx + dySq);
+        if (dist >= 1) continue;
+
+        let alphaF = 1;
+        if (dist > hStop) {
+          const u = (dist - hStop) / Math.max(0.001, 1 - hStop);
+          // Smooth cosine-squared Gaussian-like falloff (zero harsh rings!)
+          const c = Math.cos(u * Math.PI * 0.5);
+          alphaF = c * c;
+        }
+
+        const dither = (bayer[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * (1.2 / 255);
+        const aByte = Math.max(0, Math.min(255, Math.round((alphaF + dither) * 255)));
+        if (aByte === 0) continue;
+
+        const idx = (y * size + x) * 4;
+        data[idx] = r;
+        data[idx + 1] = g;
+        data[idx + 2] = b;
+        data[idx + 3] = aByte;
+      }
+    }
+    tCtx.putImageData(img, 0, 0);
   }
   softTipCache.set(key, tip);
   return tip;
@@ -677,7 +709,7 @@ export function drawSoftBrushSegment(
     ? Math.hypot(p1[0] - start[0], p1[1] - start[1]) + Math.hypot(end[0] - p1[0], end[1] - p1[1])
     : Math.hypot(end[0] - start[0], end[1] - start[1]);
 
-  const spacing = Math.max(1.6, baseRadius * 0.28);
+  const spacing = Math.max(2, baseRadius * 0.24);
   const steps = Math.max(1, Math.ceil(dist / spacing));
   const vel = computeNormalizedVelocity(dist, size);
   const tip = getSoftBrushTip(color, hardness);
@@ -695,10 +727,10 @@ export function drawSoftBrushSegment(
     const pOp = getOpacityPressure(rawP, isPen, 0.85, vel);
     const pDen = getDensityPressure(rawP, isPen, vel);
     const radius = Math.max(1, baseRadius * pSize);
-    const opacityCurve = Math.pow(pOp, 1.8);
+    const opacityCurve = Math.pow(pOp, 1.65);
     ctx.globalAlpha = Math.min(
-      0.85,
-      (0.01 + opacityCurve * 0.55) * (0.55 + hardness * 0.45) * opacity * density * pDen
+      0.88,
+      Math.max(0.03, opacityCurve * 0.58 * (0.55 + hardness * 0.45) * opacity * density * pDen)
     );
     ctx.drawImage(tip, px - radius, py - radius, radius * 2, radius * 2);
   }

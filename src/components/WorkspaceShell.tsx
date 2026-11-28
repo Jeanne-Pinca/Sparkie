@@ -314,10 +314,16 @@ export const WorkspaceShell: React.FC<WorkspaceShellProps> = ({ children }) => {
             </button>
           ) : (
             <>
-              <div className="flex-1 min-h-0 p-2 flex flex-col gap-2 overflow-y-auto">
-                {leftPanels.map((p) => (
-                  <PanelChrome key={p.id} panel={p} containerRef={containerRef} />
-                ))}
+              {/* Put Left Dock scrollbar on the OUTER left edge (opposite the right resize handle!) */}
+              <div
+                className="flex-1 min-h-0 overflow-y-auto"
+                style={{ direction: 'rtl' }}
+              >
+                <div className="p-2 flex flex-col gap-2" style={{ direction: 'ltr' }}>
+                  {leftPanels.map((p) => (
+                    <PanelChrome key={p.id} panel={p} containerRef={containerRef} />
+                  ))}
+                </div>
               </div>
               {/* Slim Collapse Button */}
               <button

@@ -372,6 +372,81 @@ const STARTER_ITEMS: CanvasItem[] = [
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
+interface SavedToolSettings {
+  brushSize: number;
+  brushOpacity: number;
+  brushDensity: number;
+  brushHardness: number;
+  brushTexture: number;
+  oilPaintAmount: number;
+  oilColorStretch: number;
+  subColorMix: number;
+  brushThickness: number;
+  brushAngle: number;
+  brushFollowDirection: boolean;
+  brushSpacing: number;
+  startTaper: number;
+  endTaper: number;
+  stabilization: number;
+  sizeDynamics: BrushDynamicsConfig;
+  opacityDynamics: BrushDynamicsConfig;
+  densityDynamics: BrushDynamicsConfig;
+}
+
+const TOOL_SETTINGS_STORAGE_KEY = 'sparkie_default_tool_settings_v1';
+const PERSISTED_BRUSH_TOOLS = new Set<string>([
+  'fountain',
+  'pencil',
+  'denseSketch',
+  'soft',
+  'oil',
+  'highlighter',
+  'dotted',
+  'eraser',
+]);
+
+function loadSavedToolSettingsMap(): Record<string, Partial<SavedToolSettings>> {
+  try {
+    const raw = localStorage.getItem(TOOL_SETTINGS_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+const toolSettingsCache: Record<string, Partial<SavedToolSettings>> = loadSavedToolSettingsMap();
+
+function persistCurrentToolSettings(state: CanvasState): void {
+  if (!PERSISTED_BRUSH_TOOLS.has(state.tool)) return;
+  toolSettingsCache[state.tool] = {
+    brushSize: state.brushSize,
+    brushOpacity: state.brushOpacity,
+    brushDensity: state.brushDensity,
+    brushHardness: state.brushHardness,
+    brushTexture: state.brushTexture,
+    oilPaintAmount: state.oilPaintAmount,
+    oilColorStretch: state.oilColorStretch,
+    subColorMix: state.subColorMix,
+    brushThickness: state.brushThickness,
+    brushAngle: state.brushAngle,
+    brushFollowDirection: state.brushFollowDirection,
+    brushSpacing: state.brushSpacing,
+    startTaper: state.startTaper,
+    endTaper: state.endTaper,
+    stabilization: state.stabilization,
+    sizeDynamics: { ...state.sizeDynamics },
+    opacityDynamics: { ...state.opacityDynamics },
+    densityDynamics: { ...state.densityDynamics },
+  };
+  try {
+    localStorage.setItem(TOOL_SETTINGS_STORAGE_KEY, JSON.stringify(toolSettingsCache));
+  } catch {
+    // Non-critical storage quota fallback
+  }
+}
+
 const DEFAULT_LAYERS: Layer[] = [
   {
     id: 'layer-1',
@@ -953,7 +1028,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   setTool: (tool) => {
-    // Apply curated CSP-tuned signature defaults when switching to Dense Sketch or Impasto Oil
+    // Save current tool's adjustments before switching away
+    persistCurrentToolSettings(get());
+
+    // Restore user's previously saved adjustments for this default brush / eraser if available!
+    const savedForTool = PERSISTED_BRUSH_TOOLS.has(tool) ? toolSettingsCache[tool] : undefined;
+    if (savedForTool) {
+      set({
+        tool,
+        activeBrushPresetId: null,
+        ...savedForTool,
+        pressureAffectsSize: savedForTool.sizeDynamics?.penPressure ?? get().pressureAffectsSize,
+        pressureAffectsOpacity:
+          savedForTool.opacityDynamics?.penPressure ?? get().pressureAffectsOpacity,
+      });
+      return;
+    }
+
+    // First-time curated CSP-tuned signature defaults for Dense Sketch, Impasto Oil & Eraser
     if (tool === 'denseSketch') {
       set({
         tool,
@@ -982,6 +1074,16 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       });
       return;
     }
+    if (tool === 'eraser') {
+      set({
+        tool,
+        activeBrushPresetId: null,
+        brushOpacity: 1,
+        brushDensity: 1,
+        brushHardness: 0.85,
+      });
+      return;
+    }
     set({ tool, activeBrushPresetId: null });
   },
   startEyedropper: (eyedropperTarget) => set({ eyedropperTarget, eyedropperPreviewHex: null }),
@@ -995,52 +1097,81 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       secondaryColor: s.activeColorSlot === 'secondary' ? brushColor : s.secondaryColor,
     })),
 
-  setBrushSize: (brushSize) => set({ brushSize }),
+  setBrushSize: (brushSize) => {
+    set({ brushSize });
+    persistCurrentToolSettings(get());
+  },
 
-  setBrushOpacity: (brushOpacity) =>
-    set({ brushOpacity: Math.min(1, Math.max(0.1, brushOpacity)) }),
+  setBrushOpacity: (brushOpacity) => {
+    set({ brushOpacity: Math.min(1, Math.max(0.05, brushOpacity)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setBrushDensity: (brushDensity) =>
-    set({ brushDensity: Math.min(1, Math.max(0.05, brushDensity)) }),
+  setBrushDensity: (brushDensity) => {
+    set({ brushDensity: Math.min(1, Math.max(0.05, brushDensity)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setBrushHardness: (brushHardness) =>
-    set({ brushHardness: Math.min(1, Math.max(0, brushHardness)) }),
+  setBrushHardness: (brushHardness) => {
+    set({ brushHardness: Math.min(1, Math.max(0, brushHardness)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setBrushTexture: (brushTexture) =>
-    set({ brushTexture: Math.min(1, Math.max(0, brushTexture)) }),
+  setBrushTexture: (brushTexture) => {
+    set({ brushTexture: Math.min(1, Math.max(0, brushTexture)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setBrushThickness: (brushThickness) =>
-    set({ brushThickness: Math.min(1, Math.max(0.1, brushThickness)) }),
+  setBrushThickness: (brushThickness) => {
+    set({ brushThickness: Math.min(1, Math.max(0.1, brushThickness)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setBrushAngle: (brushAngle) =>
-    set({ brushAngle: Math.min(180, Math.max(0, Math.round(brushAngle))) }),
+  setBrushAngle: (brushAngle) => {
+    set({ brushAngle: Math.min(180, Math.max(0, Math.round(brushAngle))) });
+    persistCurrentToolSettings(get());
+  },
 
-  toggleBrushFollowDirection: () =>
-    set((s) => ({ brushFollowDirection: !s.brushFollowDirection })),
+  toggleBrushFollowDirection: () => {
+    set((s) => ({ brushFollowDirection: !s.brushFollowDirection }));
+    persistCurrentToolSettings(get());
+  },
 
-  setBrushSpacing: (brushSpacing) =>
-    set({ brushSpacing: Math.min(1, Math.max(0.05, brushSpacing)) }),
+  setBrushSpacing: (brushSpacing) => {
+    set({ brushSpacing: Math.min(1, Math.max(0.05, brushSpacing)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setStartTaper: (startTaper) =>
-    set({ startTaper: Math.min(1, Math.max(0, startTaper)) }),
+  setStartTaper: (startTaper) => {
+    set({ startTaper: Math.min(1, Math.max(0, startTaper)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setEndTaper: (endTaper) =>
-    set({ endTaper: Math.min(1, Math.max(0, endTaper)) }),
+  setEndTaper: (endTaper) => {
+    set({ endTaper: Math.min(1, Math.max(0, endTaper)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setSizeDynamics: (patch) =>
+  setSizeDynamics: (patch) => {
     set((s) => {
       const next = { ...s.sizeDynamics, ...patch };
       return { sizeDynamics: next, pressureAffectsSize: next.penPressure };
-    }),
+    });
+    persistCurrentToolSettings(get());
+  },
 
-  setOpacityDynamics: (patch) =>
+  setOpacityDynamics: (patch) => {
     set((s) => {
       const next = { ...s.opacityDynamics, ...patch };
       return { opacityDynamics: next, pressureAffectsOpacity: next.penPressure };
-    }),
+    });
+    persistCurrentToolSettings(get());
+  },
 
-  setDensityDynamics: (patch) =>
-    set((s) => ({ densityDynamics: { ...s.densityDynamics, ...patch } })),
+  setDensityDynamics: (patch) => {
+    set((s) => ({ densityDynamics: { ...s.densityDynamics, ...patch } }));
+    persistCurrentToolSettings(get());
+  },
 
   toggleToolPropVisible: (propId) =>
     set((s) => ({
@@ -1049,14 +1180,20 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         : [...s.visibleToolProps, propId],
     })),
 
-  setOilPaintAmount: (oilPaintAmount) =>
-    set({ oilPaintAmount: Math.min(1, Math.max(0, oilPaintAmount)) }),
+  setOilPaintAmount: (oilPaintAmount) => {
+    set({ oilPaintAmount: Math.min(1, Math.max(0, oilPaintAmount)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setOilColorStretch: (oilColorStretch) =>
-    set({ oilColorStretch: Math.min(1, Math.max(0, oilColorStretch)) }),
+  setOilColorStretch: (oilColorStretch) => {
+    set({ oilColorStretch: Math.min(1, Math.max(0, oilColorStretch)) });
+    persistCurrentToolSettings(get());
+  },
 
-  setSubColorMix: (subColorMix) =>
-    set({ subColorMix: Math.min(1, Math.max(0, subColorMix)) }),
+  setSubColorMix: (subColorMix) => {
+    set({ subColorMix: Math.min(1, Math.max(0, subColorMix)) });
+    persistCurrentToolSettings(get());
+  },
 
   saveBrushPreset: (name) => {
     const trimmed = name.trim();
