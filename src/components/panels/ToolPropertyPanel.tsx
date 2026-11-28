@@ -955,7 +955,7 @@ export const ToolPropertyPanel: React.FC = () => {
           </div>
 
           <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-            Click anywhere on the canvas to drop a frame, then switch to any brush to sketch directly inside it!
+            <b>Click</b> anywhere to drop the selected preset size • <b>Click &amp; drag</b> to draw a custom frame (hold <b>Shift</b> for square).
           </p>
         </div>
       )}

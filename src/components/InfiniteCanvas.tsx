@@ -197,6 +197,18 @@ export const InfiniteCanvas: React.FC = () => {
     currX: number;
     currY: number;
   } | null>(null);
+  const [frameDraw, setFrameDraw] = useState<{
+    startX: number;
+    startY: number;
+    currX: number;
+    currY: number;
+  } | null>(null);
+  const frameDrawRef = useRef<{
+    startX: number;
+    startY: number;
+    currX: number;
+    currY: number;
+  } | null>(null);
 
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
   const isPanningRef = useRef(false);
@@ -1394,7 +1406,11 @@ export const InfiniteCanvas: React.FC = () => {
     }
 
     if (tool === 'frame') {
-      addFrame(world.x, world.y);
+      e.preventDefault();
+      const box = { startX: world.x, startY: world.y, currX: world.x, currY: world.y };
+      frameDrawRef.current = box;
+      setFrameDraw(box);
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       return;
     }
 
@@ -1682,6 +1698,24 @@ export const InfiniteCanvas: React.FC = () => {
         liveLassoRef.current = next;
         setLiveLassoPoints(next);
       }
+      return;
+    }
+
+    if (frameDrawRef.current) {
+      const world = screenToWorld(e.clientX, e.clientY);
+      const fd = frameDrawRef.current;
+      let currX = world.x;
+      let currY = world.y;
+      if (e.shiftKey) {
+        const dx = currX - fd.startX;
+        const dy = currY - fd.startY;
+        const side = Math.max(Math.abs(dx), Math.abs(dy));
+        currX = fd.startX + (dx >= 0 ? side : -side);
+        currY = fd.startY + (dy >= 0 ? side : -side);
+      }
+      const nextBox = { ...fd, currX, currY };
+      frameDrawRef.current = nextBox;
+      setFrameDraw(nextBox);
       return;
     }
 
@@ -2157,6 +2191,25 @@ export const InfiniteCanvas: React.FC = () => {
       return;
     }
 
+    if (frameDrawRef.current) {
+      const fd = frameDrawRef.current;
+      frameDrawRef.current = null;
+      setFrameDraw(null);
+      const w = Math.abs(fd.currX - fd.startX);
+      const h = Math.abs(fd.currY - fd.startY);
+      // Click (< 12 screen px drag) => drop selected preset size; Drag => create custom-sized frame!
+      if (Math.hypot(w, h) * viewport.zoom < 12) {
+        addFrame(fd.startX, fd.startY);
+      } else {
+        addFrame(Math.min(fd.startX, fd.currX), Math.min(fd.startY, fd.currY), undefined, {
+          width: Math.max(40, Math.round(w)),
+          height: Math.max(40, Math.round(h)),
+          topLeft: true,
+        });
+      }
+      return;
+    }
+
     if (marquee) setMarquee(null);
     if (isStrokeErasingRef.current) isStrokeErasingRef.current = false;
 
@@ -2425,6 +2478,44 @@ export const InfiniteCanvas: React.FC = () => {
             />
           </div>
         )}
+
+        {/* Live Drag-to-Create Custom Frame Preview */}
+        {frameDraw &&
+          Math.hypot(frameDraw.currX - frameDraw.startX, frameDraw.currY - frameDraw.startY) *
+            viewport.zoom >=
+            12 && (
+            <div
+              className="absolute inset-0 origin-top-left pointer-events-none"
+              style={{
+                zIndex: 905,
+                transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+              }}
+            >
+              <div
+                className="absolute pointer-events-none rounded-sm border-2 border-dashed flex items-end justify-end p-1.5"
+                style={{
+                  left: Math.min(frameDraw.startX, frameDraw.currX),
+                  top: Math.min(frameDraw.startY, frameDraw.currY),
+                  width: Math.abs(frameDraw.currX - frameDraw.startX),
+                  height: Math.abs(frameDraw.currY - frameDraw.startY),
+                  borderColor: 'var(--accent)',
+                  background: 'rgba(255, 255, 255, 0.55)',
+                }}
+              >
+                <span
+                  className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md text-white shadow-sm"
+                  style={{
+                    background: 'var(--accent)',
+                    transform: `scale(${Math.max(0.65, Math.min(2, 1 / viewport.zoom))})`,
+                    transformOrigin: 'bottom right',
+                  }}
+                >
+                  {Math.max(40, Math.round(Math.abs(frameDraw.currX - frameDraw.startX)))} ×{' '}
+                  {Math.max(40, Math.round(Math.abs(frameDraw.currY - frameDraw.startY)))}
+                </span>
+              </div>
+            </div>
+          )}
 
         {/* Ultra-Low-Latency Live Active Stroke Canvas (sits right at the active sketch layer's z-index!) */}
         <canvas

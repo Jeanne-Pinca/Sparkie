@@ -262,7 +262,12 @@ interface CanvasState {
   addNote: (x: number, y: number) => void;
   addText: (x: number, y: number) => void;
   addPalette: (x: number, y: number) => void;
-  addFrame: (x: number, y: number, preset?: FramePreset) => void;
+  addFrame: (
+    x: number,
+    y: number,
+    preset?: FramePreset,
+    customSize?: { width: number; height: number; topLeft?: boolean }
+  ) => void;
   addSwatchCard: (hex: string, label: string, x: number, y: number) => void;
   setDockTargetPaletteId: (id: string | null) => void;
   dockSwatchIntoPalette: (swatchId: string, paletteId: string) => void;
@@ -1838,7 +1843,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     scheduleSave(get);
   },
 
-  addFrame: (x, y, presetOverride) => {
+  addFrame: (x, y, presetOverride, customSize) => {
     get().pushHistory();
     const s0 = get();
     const allPresets = [...BUILT_IN_FRAME_PRESETS, ...s0.customFramePresets];
@@ -1846,6 +1851,10 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       presetOverride ??
       allPresets.find((p) => p.id === s0.activeFramePresetId) ??
       BUILT_IN_FRAME_PRESETS[0];
+    const width = customSize ? Math.max(40, Math.round(customSize.width)) : preset.width;
+    const height = customSize ? Math.max(40, Math.round(customSize.height)) : preset.height;
+    const frameX = customSize?.topLeft ? Math.round(x) : Math.round(x - width / 2);
+    const frameY = customSize?.topLeft ? Math.round(y) : Math.round(y - height / 2);
     const parentId = getDefaultItemParent(s0.folders);
     const order = getNextOrderInParent(s0.layers, s0.folders, s0.items, parentId);
     const frameCount = s0.items.filter((i) => i.type === 'frame').length + 1;
@@ -1854,18 +1863,18 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     const newItem: FrameItem = {
       id: uid(),
       type: 'frame',
-      x: Math.round(x - preset.width / 2),
-      y: Math.round(y - preset.height / 2),
-      width: preset.width,
-      height: preset.height,
+      x: frameX,
+      y: frameY,
+      width,
+      height,
       zIndex: Math.max(0, minItemZ - 1),
       parentId,
       order,
       opacity: 1,
-      title: `${preset.name} ${frameCount}`,
+      title: customSize ? `Frame ${frameCount}` : `${preset.name} ${frameCount}`,
       bgColor: '#FFFFFF',
       guide: 'none',
-      presetId: preset.id,
+      presetId: customSize ? undefined : preset.id,
     };
     set((s) => ({
       items: [...s.items, newItem],
@@ -1874,7 +1883,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       tool: 'select',
     }));
     scheduleSave(get);
-    get().showToast(`Added "${newItem.title}" (${preset.width}×${preset.height})`);
+    get().showToast(`Added "${newItem.title}" (${width}×${height})`);
   },
 
   addSwatchCard: (hex, label, x, y) => {
