@@ -112,15 +112,130 @@ function smoothClosedPolygon(pts: [number, number][], passes = 2): [number, numb
   return curr;
 }
 
-/** Traces a smooth closed quadratic Bezier curve through polygon midpoints onto an existing path (supports evenodd holes!) */
-function addSmoothClosedRingToPath(ctx: CanvasRenderingContext2D, pts: [number, number][]) {
+/**
+ * Area-preserving closed-ring smoothing (uniform arc-length resample + Taubin λ/μ passes)
+ * smoothness = 0 returns exact original ring; 40 = silky anti-wobble; 100 = soft rounded sticker
+ */
+export function smoothClosedRing(ring: [number, number][], smoothness: number): [number, number][] {
   const clean =
-    pts.length > 1 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]
-      ? pts.slice(0, -1)
-      : pts;
-  const smooth = smoothClosedPolygon(clean, 2);
+    ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
+      ? ring.slice(0, -1)
+      : ring;
+  if (clean.length < 3 || smoothness <= 0) return clean;
+
+  const s = Math.max(0, Math.min(1, smoothness / 100));
+  // Compute perimeter and bounding diagonal so smoothing is scale-invariant across world & pixel coords
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  let perim = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const a = clean[i];
+    const b = clean[(i + 1) % clean.length];
+    if (a[0] < minX) minX = a[0];
+    if (a[0] > maxX) maxX = a[0];
+    if (a[1] < minY) minY = a[1];
+    if (a[1] > maxY) maxY = a[1];
+    perim += Math.hypot(b[0] - a[0], b[1] - a[1]);
+  }
+  const diag = Math.max(1, Math.hypot(maxX - minX, maxY - minY));
+  if (perim < 1e-3) return clean;
+
+  // 1) Uniform arc-length resampling (removes dense hand-jitter clusters so smoothing is even everywhere)
+  const targetStep = diag * (0.008 + s * 0.03);
+  const sampleCount = Math.max(10, Math.min(180, Math.round(perim / Math.max(1e-3, targetStep))));
+  const stepLen = perim / sampleCount;
+  const resampled: [number, number][] = [];
+  let segIdx = 0;
+  let segAccum = 0;
+  let curSegLen = Math.hypot(clean[1][0] - clean[0][0], clean[1][1] - clean[0][1]);
+
+  for (let k = 0; k < sampleCount; k++) {
+    const targetDist = k * stepLen;
+    while (segAccum + curSegLen < targetDist && segIdx < clean.length - 1) {
+      segAccum += curSegLen;
+      segIdx++;
+      const a = clean[segIdx];
+      const b = clean[(segIdx + 1) % clean.length];
+      curSegLen = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    }
+    const a = clean[segIdx];
+    const b = clean[(segIdx + 1) % clean.length];
+    const t = curSegLen > 1e-6 ? Math.max(0, Math.min(1, (targetDist - segAccum) / curSegLen)) : 0;
+    resampled.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+  }
+
+  // 2) Area-preserving Taubin smoothing (eliminates wobble without shrinking the silhouette!)
+  const passes = Math.max(1, Math.round(1 + s * 9));
+  let pts = resampled;
+  const n = pts.length;
+  for (let p = 0; p < passes; p++) {
+    const nextA: [number, number][] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const prev = pts[(i - 1 + n) % n];
+      const curr = pts[i];
+      const next = pts[(i + 1) % n];
+      const avgX = (prev[0] + next[0]) * 0.5;
+      const avgY = (prev[1] + next[1]) * 0.5;
+      nextA[i] = [curr[0] + 0.5 * (avgX - curr[0]), curr[1] + 0.5 * (avgY - curr[1])];
+    }
+    const nextB: [number, number][] = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const prev = nextA[(i - 1 + n) % n];
+      const curr = nextA[i];
+      const next = nextA[(i + 1) % n];
+      const avgX = (prev[0] + next[0]) * 0.5;
+      const avgY = (prev[1] + next[1]) * 0.5;
+      nextB[i] = [curr[0] - 0.44 * (avgX - curr[0]), curr[1] - 0.44 * (avgY - curr[1])];
+    }
+    pts = nextB;
+  }
+  return pts;
+}
+
+/** Converts a boolean SelectionRegion into a live smoothed SVG path (matches cutoutImageRegion 1:1!) */
+export function smoothRegionToSvgPath(region: SelectionRegion, smoothness: number): string {
+  const parts: string[] = [];
+  for (const poly of region) {
+    for (const ring of poly) {
+      const pts = smoothClosedRing(ring, smoothness);
+      const n = pts.length;
+      if (n < 3) continue;
+      if (smoothness <= 0) {
+        parts.push(`M ${pts[0][0]} ${pts[0][1]}`);
+        for (let i = 1; i < n; i++) parts.push(`L ${pts[i][0]} ${pts[i][1]}`);
+        parts.push('Z');
+      } else {
+        const midX0 = (pts[n - 1][0] + pts[0][0]) / 2;
+        const midY0 = (pts[n - 1][1] + pts[0][1]) / 2;
+        parts.push(`M ${midX0} ${midY0}`);
+        for (let i = 0; i < n; i++) {
+          const curr = pts[i];
+          const next = pts[(i + 1) % n];
+          const mx = (curr[0] + next[0]) / 2;
+          const my = (curr[1] + next[1]) / 2;
+          parts.push(`Q ${curr[0]} ${curr[1]} ${mx} ${my}`);
+        }
+        parts.push('Z');
+      }
+    }
+  }
+  return parts.join(' ');
+}
+
+/** Traces a smoothed closed quadratic Bezier curve onto an existing Canvas 2D path (supports evenodd holes!) */
+function addSmoothClosedRingToPath(
+  ctx: CanvasRenderingContext2D,
+  pts: [number, number][],
+  smoothness: number
+) {
+  const smooth = smoothClosedRing(pts, smoothness);
   const n = smooth.length;
   if (n < 3) return;
+  if (smoothness <= 0) {
+    ctx.moveTo(smooth[0][0], smooth[0][1]);
+    for (let i = 1; i < n; i++) ctx.lineTo(smooth[i][0], smooth[i][1]);
+    ctx.closePath();
+    return;
+  }
   const midX0 = (smooth[n - 1][0] + smooth[0][0]) / 2;
   const midY0 = (smooth[n - 1][1] + smooth[0][1]) / 2;
   ctx.moveTo(midX0, midY0);
@@ -144,7 +259,8 @@ export async function cutoutImageRegion(
   const img = await loadImg(src);
   if (!img || img.naturalWidth === 0 || img.naturalHeight === 0) return null;
 
-  const { flippedX = false, featherPx = 2, stickerBorder = false, smoothCurve = true } = options;
+  const { flippedX = false, featherPx = 2, stickerBorder = false, smoothCurve = true, smoothness } = options;
+  const effSmooth = smoothness !== undefined ? smoothness : smoothCurve ? 40 : 0;
   const iw = img.naturalWidth;
   const ih = img.naturalHeight;
 
@@ -171,7 +287,7 @@ export async function cutoutImageRegion(
   if (!hasPoint) return null;
 
   const feather = Math.max(0, Math.min(12, featherPx));
-  const pad = Math.ceil(feather * 2) + 2;
+  const pad = Math.ceil(feather * 2) + 4;
   const cropMinX = Math.max(0, Math.floor(minX) - pad);
   const cropMinY = Math.max(0, Math.floor(minY) - pad);
   const cropMaxX = Math.min(iw, Math.ceil(maxX) + pad);
@@ -193,13 +309,7 @@ export async function cutoutImageRegion(
     for (const ring of poly) {
       const localRing: [number, number][] = ring.map(([x, y]) => [x - cropMinX, y - cropMinY]);
       if (localRing.length < 3) continue;
-      if (smoothCurve && localRing.length >= 4) {
-        addSmoothClosedRingToPath(mCtx, localRing);
-      } else {
-        mCtx.moveTo(localRing[0][0], localRing[0][1]);
-        for (let i = 1; i < localRing.length; i++) mCtx.lineTo(localRing[i][0], localRing[i][1]);
-        mCtx.closePath();
-      }
+      addSmoothClosedRingToPath(mCtx, localRing, effSmooth);
     }
   }
   mCtx.fill('evenodd');
@@ -286,6 +396,7 @@ export interface CutoutOptions {
   featherPx?: number;
   stickerBorder?: boolean;
   smoothCurve?: boolean;
+  smoothness?: number;
 }
 
 export async function cutoutImagePolygon(

@@ -145,6 +145,7 @@ interface CanvasState {
   cutoutFeather: number;
   cutoutTolerance: number;
   cutoutStabilization: number;
+  cutoutSmoothness: number;
   cutoutStickerBorder: boolean;
   symmetryAxis: SymmetryAxis;
   symmetryPos: { x: number; y: number } | null;
@@ -224,6 +225,7 @@ interface CanvasState {
   setCutoutFeather: (feather: number) => void;
   setCutoutTolerance: (tol: number) => void;
   setCutoutStabilization: (val: number) => void;
+  setCutoutSmoothness: (val: number) => void;
   toggleCutoutStickerBorder: () => void;
   setSymmetryAxis: (axis: SymmetryAxis) => void;
   setSymmetryPos: (pos: { x: number; y: number } | null) => void;
@@ -720,6 +722,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   cutoutFeather: 2,
   cutoutTolerance: 28,
   cutoutStabilization: 55,
+  cutoutSmoothness: 40,
   cutoutStickerBorder: false,
   symmetryAxis: 'off',
   symmetryPos: null,
@@ -1520,6 +1523,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set({ cutoutTolerance: Math.min(80, Math.max(4, Math.round(cutoutTolerance))) }),
   setCutoutStabilization: (cutoutStabilization) =>
     set({ cutoutStabilization: Math.min(100, Math.max(0, Math.round(cutoutStabilization))) }),
+  setCutoutSmoothness: (cutoutSmoothness) =>
+    set({ cutoutSmoothness: Math.min(100, Math.max(0, Math.round(cutoutSmoothness))) }),
   toggleCutoutStickerBorder: () =>
     set((s) => ({ cutoutStickerBorder: !s.cutoutStickerBorder })),
   setSymmetryAxis: (symmetryAxis) => {

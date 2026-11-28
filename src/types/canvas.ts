@@ -233,6 +233,7 @@ export interface ImageItem extends BaseCanvasItem {
     normRegion?: SelectionRegion;
     flippedX?: boolean;
     smoothCurve?: boolean;
+    smoothness?: number;
     featherPx?: number;
     /** Natural pixel bounding rect of the original image for accurate re-editing */
     origWidth: number;

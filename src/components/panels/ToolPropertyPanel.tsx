@@ -122,6 +122,7 @@ export const ToolPropertyPanel: React.FC = () => {
   const cutoutFeather = useCanvasStore((s) => s.cutoutFeather);
   const cutoutTolerance = useCanvasStore((s) => s.cutoutTolerance);
   const cutoutStabilization = useCanvasStore((s) => s.cutoutStabilization);
+  const cutoutSmoothness = useCanvasStore((s) => s.cutoutSmoothness);
   const cutoutStickerBorder = useCanvasStore((s) => s.cutoutStickerBorder);
   const symmetryAxis = useCanvasStore((s) => s.symmetryAxis);
   const selectionRegion = useCanvasStore((s) => s.selectionRegion);
@@ -163,6 +164,7 @@ export const ToolPropertyPanel: React.FC = () => {
   const setCutoutFeather = useCanvasStore((s) => s.setCutoutFeather);
   const setCutoutTolerance = useCanvasStore((s) => s.setCutoutTolerance);
   const setCutoutStabilization = useCanvasStore((s) => s.setCutoutStabilization);
+  const setCutoutSmoothness = useCanvasStore((s) => s.setCutoutSmoothness);
   const toggleCutoutStickerBorder = useCanvasStore((s) => s.toggleCutoutStickerBorder);
   const setSymmetryAxis = useCanvasStore((s) => s.setSymmetryAxis);
   const fillSelection = useCanvasStore((s) => s.fillSelection);
@@ -429,6 +431,24 @@ export const ToolPropertyPanel: React.FC = () => {
                 step={5}
                 value={cutoutStabilization}
                 onChange={(e) => setCutoutStabilization(Number(e.target.value))}
+                className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+              />
+            </div>
+          )}
+
+          {cutoutMode !== 'magicBg' && (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex justify-between text-[10px]">
+                <span style={{ color: 'var(--text-muted)' }}>Edge Smoothness</span>
+                <span className="font-mono font-semibold">{cutoutSmoothness}%</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={cutoutSmoothness}
+                onChange={(e) => setCutoutSmoothness(Number(e.target.value))}
                 className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
               />
             </div>

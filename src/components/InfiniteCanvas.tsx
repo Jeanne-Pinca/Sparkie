@@ -42,6 +42,7 @@ import { runFloodFill } from '../utils/floodFill';
 import {
   cutoutImageRegion,
   magicRemoveBgFromImage,
+  smoothRegionToSvgPath,
 } from '../utils/imageTools';
 import type { BrushType, CanvasItem, ImageItem, LassoMode, SelectionRegion, StrokeItem, StrokePoint } from '../types/canvas';
 
@@ -130,6 +131,8 @@ export const InfiniteCanvas: React.FC = () => {
   const cutoutFeather = useCanvasStore((s) => s.cutoutFeather);
   const cutoutTolerance = useCanvasStore((s) => s.cutoutTolerance);
   const cutoutStabilization = useCanvasStore((s) => s.cutoutStabilization);
+  const cutoutSmoothness = useCanvasStore((s) => s.cutoutSmoothness);
+  const setCutoutSmoothness = useCanvasStore((s) => s.setCutoutSmoothness);
   const cutoutStickerBorder = useCanvasStore((s) => s.cutoutStickerBorder);
   const symmetryAxis = useCanvasStore((s) => s.symmetryAxis);
   const symmetryPos = useCanvasStore((s) => s.symmetryPos);
@@ -1105,6 +1108,7 @@ export const InfiniteCanvas: React.FC = () => {
         editingBackup: backup,
       };
       setCutoutOp('add');
+      if (meta.smoothness !== undefined) setCutoutSmoothness(meta.smoothness);
       setTool('cutout');
       cutoutDraftRef.current = draft;
       setCutoutDraft(draft);
@@ -1171,7 +1175,8 @@ export const InfiniteCanvas: React.FC = () => {
           flippedX: Boolean(targetImg.flippedX),
           featherPx: cutoutFeather,
           stickerBorder: false,
-          smoothCurve: cutoutMode === 'freehand',
+          smoothCurve: cutoutSmoothness > 0,
+          smoothness: cutoutSmoothness,
         });
         if (!result) {
           showToast('Could not extract cutout from this image');
@@ -1185,7 +1190,8 @@ export const InfiniteCanvas: React.FC = () => {
           normPoints: normPts,
           normRegion,
           flippedX: Boolean(targetImg.flippedX),
-          smoothCurve: cutoutMode === 'freehand',
+          smoothCurve: cutoutSmoothness > 0,
+          smoothness: cutoutSmoothness,
           featherPx: cutoutFeather,
           origWidth: targetImg.width,
           origHeight: targetImg.height,
@@ -1226,8 +1232,8 @@ export const InfiniteCanvas: React.FC = () => {
     [
       worldToImageNorm,
       cutoutFeather,
+      cutoutSmoothness,
       cutoutStickerBorder,
-      cutoutMode,
       addImage,
       updateItem,
       setLoadingMessage,
@@ -4000,9 +4006,9 @@ export const InfiniteCanvas: React.FC = () => {
             }}
           >
             <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
-              {/* Completed Boolean Cutout Region (supports +Add, -Sub & inner holes via evenodd!) */}
+              {/* Completed Boolean Cutout Region (live-smoothed WYSIWYG preview matching extracted sticker 1:1!) */}
               {cutoutDraft.region.length > 0 && (() => {
-                const d = selectionToSvgPath(cutoutDraft.region);
+                const d = smoothRegionToSvgPath(cutoutDraft.region, cutoutSmoothness);
                 return (
                   <g>
                     <path
@@ -4295,6 +4301,26 @@ export const InfiniteCanvas: React.FC = () => {
               </button>
             );
           })}
+
+          <div className="w-px h-4 mx-0.5" style={{ background: 'var(--border-subtle)' }} />
+
+          <label
+            className="flex items-center gap-1.5 px-1.5 text-[10px] font-semibold select-none"
+            style={{ color: 'var(--text-muted)' }}
+            title="Live edge smoothness — drag to smooth out hand wobble before extracting"
+          >
+            <span>Smooth</span>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={cutoutSmoothness}
+              onChange={(e) => setCutoutSmoothness(Number(e.target.value))}
+              className="w-16 accent-[var(--accent)] h-1.5 cursor-pointer"
+            />
+            <span className="font-mono w-7 text-right">{cutoutSmoothness}%</span>
+          </label>
 
           <div className="w-px h-4 mx-0.5" style={{ background: 'var(--border-subtle)' }} />
 
