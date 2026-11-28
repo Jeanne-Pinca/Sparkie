@@ -64,7 +64,11 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
       >
         <div
           className={`w-full h-full flex flex-col rounded-2xl ${
-            showDetails ? 'p-1.5 overflow-hidden' : 'overflow-visible'
+            showDetails
+              ? 'p-1.5 overflow-hidden'
+              : item.stickerOutline
+                ? 'p-2.5 overflow-visible'
+                : 'overflow-visible'
           }`}
         >
           <div

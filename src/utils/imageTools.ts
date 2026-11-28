@@ -1,4 +1,5 @@
 import { fetchImageDataUrlNative, isTauriRuntime } from './desktop';
+import type { CutoutNode } from '../types/canvas';
 
 /**
  * Image Artist Utilities:
@@ -231,6 +232,282 @@ export async function cutoutImagePolygon(
   mCtx.restore();
 
   // 2) Composite image cleanly inside the smooth feathered mask
+  const outCanvas = document.createElement('canvas');
+  outCanvas.width = cropW;
+  outCanvas.height = cropH;
+  const ctx = outCanvas.getContext('2d');
+  if (!ctx) return null;
+
+  ctx.drawImage(maskCanvas, 0, 0);
+  ctx.globalCompositeOperation = 'source-in';
+  ctx.save();
+  if (flippedX) {
+    ctx.translate(iw - cropMinX, -cropMinY);
+    ctx.scale(-1, 1);
+    ctx.drawImage(img, 0, 0, iw, ih);
+  } else {
+    ctx.drawImage(img, -cropMinX, -cropMinY, iw, ih);
+  }
+  ctx.restore();
+
+  const finalCanvas = stickerBorder ? applyStickerBorder(outCanvas) : outCanvas;
+  return {
+    dataUrl: finalCanvas.toDataURL('image/png'),
+    width: finalCanvas.width,
+    height: finalCanvas.height,
+  };
+}
+
+/** Perpendicular distance from point p to segment ab */
+function pointToSegmentDist(p: [number, number], a: [number, number], b: [number, number]): number {
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(p[0] - a[0], p[1] - a[1]);
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / lenSq));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
+function rdpOpen(pts: [number, number][], eps: number): [number, number][] {
+  if (pts.length <= 2) return pts;
+  let maxDist = 0;
+  let idx = 0;
+  const first = pts[0];
+  const last = pts[pts.length - 1];
+  for (let i = 1; i < pts.length - 1; i++) {
+    const d = pointToSegmentDist(pts[i], first, last);
+    if (d > maxDist) {
+      maxDist = d;
+      idx = i;
+    }
+  }
+  if (maxDist > eps) {
+    const left = rdpOpen(pts.slice(0, idx + 1), eps);
+    const right = rdpOpen(pts.slice(idx), eps);
+    return [...left.slice(0, -1), ...right];
+  }
+  return [first, last];
+}
+
+/** Smartly simplifies a closed freehand trace into clean Figma-like anchor points (~8–16 nodes) */
+export function simplifyClosedPathRdp(pts: [number, number][], maxNodes = 15): [number, number][] {
+  if (pts.length <= 4) return pts;
+  // Find bounding span to calibrate epsilon
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const [x, y] of pts) {
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+  }
+  const diag = Math.max(10, Math.hypot(maxX - minX, maxY - minY));
+  // Split closed ring at the two farthest points for balanced RDP simplification
+  let farIdx = Math.floor(pts.length / 2);
+  let farDist = -1;
+  for (let i = 1; i < pts.length; i++) {
+    const d = Math.hypot(pts[i][0] - pts[0][0], pts[i][1] - pts[0][1]);
+    if (d > farDist) {
+      farDist = d;
+      farIdx = i;
+    }
+  }
+  const halfA = pts.slice(0, farIdx + 1);
+  const halfB = [...pts.slice(farIdx), pts[0]];
+
+  let eps = diag * 0.012;
+  let best: [number, number][] = pts;
+  for (let iter = 0; iter < 16; iter++) {
+    const sA = rdpOpen(halfA, eps);
+    const sB = rdpOpen(halfB, eps);
+    const merged = [...sA.slice(0, -1), ...sB.slice(0, -1)];
+    if (merged.length >= 4) best = merged;
+    if (merged.length <= maxNodes) break;
+    eps *= 1.32;
+  }
+  return best;
+}
+
+/** Computes smooth, non-overshooting Catmull-Rom cubic Bezier handles for anchor index i */
+export function computeSmoothHandlesForNode(
+  pts: { x: number; y: number }[],
+  i: number
+): { hIn: [number, number]; hOut: [number, number] } {
+  const n = pts.length;
+  const prev = pts[(i - 1 + n) % n];
+  const curr = pts[i];
+  const next = pts[(i + 1) % n];
+  const dx = next.x - prev.x;
+  const dy = next.y - prev.y;
+  const chord = Math.hypot(dx, dy);
+  if (chord < 1e-4) return { hIn: [0, 0], hOut: [0, 0] };
+  const ux = dx / chord;
+  const uy = dy / chord;
+  const distPrev = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+  const distNext = Math.hypot(next.x - curr.x, next.y - curr.y);
+  const lenIn = Math.min(distPrev * 0.34, chord * 0.22);
+  const lenOut = Math.min(distNext * 0.34, chord * 0.22);
+  return {
+    hIn: [-ux * lenIn, -uy * lenIn],
+    hOut: [ux * lenOut, uy * lenOut],
+  };
+}
+
+/** Converts raw points into Figma-style CutoutNodes (smooth cubic Bezier or crisp corners) */
+export function buildCutoutNodesFromPoints(pts: [number, number][], smooth = true): CutoutNode[] {
+  const base = pts.map(([x, y]) => ({ x, y }));
+  if (!smooth || base.length < 3) {
+    return base.map((p) => ({ x: p.x, y: p.y, hIn: [0, 0], hOut: [0, 0], mode: 'corner' }));
+  }
+  return base.map((p, i) => {
+    const { hIn, hOut } = computeSmoothHandlesForNode(base, i);
+    return { x: p.x, y: p.y, hIn, hOut, mode: 'smooth' };
+  });
+}
+
+/** Builds an exact closed SVG cubic Bezier path string from CutoutNodes */
+export function cutoutNodesToSvgPath(nodes: CutoutNode[]): string {
+  const n = nodes.length;
+  if (n < 2) return '';
+  const parts: string[] = [`M ${nodes[0].x} ${nodes[0].y}`];
+  for (let i = 0; i < n; i++) {
+    const a = nodes[i];
+    const b = nodes[(i + 1) % n];
+    const cp1x = a.x + (a.hOut?.[0] ?? 0);
+    const cp1y = a.y + (a.hOut?.[1] ?? 0);
+    const cp2x = b.x + (b.hIn?.[0] ?? 0);
+    const cp2y = b.y + (b.hIn?.[1] ?? 0);
+    parts.push(`C ${cp1x} ${cp1y}, ${cp2x} ${cp2y}, ${b.x} ${b.y}`);
+  }
+  parts.push('Z');
+  return parts.join(' ');
+}
+
+/** Evaluates a cubic Bezier segment at parameter t in [0, 1] */
+export function evalCubicBezier(a: CutoutNode, b: CutoutNode, t: number): [number, number] {
+  const mt = 1 - t;
+  const p0x = a.x, p0y = a.y;
+  const p1x = a.x + (a.hOut?.[0] ?? 0), p1y = a.y + (a.hOut?.[1] ?? 0);
+  const p2x = b.x + (b.hIn?.[0] ?? 0), p2y = b.y + (b.hIn?.[1] ?? 0);
+  const p3x = b.x, p3y = b.y;
+  const x = mt * mt * mt * p0x + 3 * mt * mt * t * p1x + 3 * mt * t * t * p2x + t * t * t * p3x;
+  const y = mt * mt * mt * p0y + 3 * mt * mt * t * p1y + 3 * mt * t * t * p2y + t * t * t * p3y;
+  return [x, y];
+}
+
+/** Inserts a new smooth node on segment (segIdx -> segIdx+1) using exact De Casteljau subdivision at t=0.5 */
+export function subdivideCutoutSegment(
+  nodes: CutoutNode[],
+  segIdx: number
+): { nodes: CutoutNode[]; insertedIndex: number } {
+  const n = nodes.length;
+  const nextIdx = (segIdx + 1) % n;
+  const a = nodes[segIdx];
+  const b = nodes[nextIdx];
+  const p0: [number, number] = [a.x, a.y];
+  const p1: [number, number] = [a.x + (a.hOut?.[0] ?? 0), a.y + (a.hOut?.[1] ?? 0)];
+  const p2: [number, number] = [b.x + (b.hIn?.[0] ?? 0), b.y + (b.hIn?.[1] ?? 0)];
+  const p3: [number, number] = [b.x, b.y];
+  const mid = (u: [number, number], v: [number, number]): [number, number] => [(u[0] + v[0]) / 2, (u[1] + v[1]) / 2];
+
+  const q0 = mid(p0, p1);
+  const q1 = mid(p1, p2);
+  const q2 = mid(p2, p3);
+  const r0 = mid(q0, q1);
+  const r1 = mid(q1, q2);
+  const s = mid(r0, r1);
+
+  const updatedA: CutoutNode = { ...a, hOut: [q0[0] - a.x, q0[1] - a.y] };
+  const updatedB: CutoutNode = { ...b, hIn: [q2[0] - b.x, q2[1] - b.y] };
+  const inserted: CutoutNode = {
+    x: s[0],
+    y: s[1],
+    hIn: [r0[0] - s[0], r0[1] - s[1]],
+    hOut: [r1[0] - s[0], r1[1] - s[1]],
+    mode: 'smooth',
+  };
+
+  const out = [...nodes];
+  out[segIdx] = updatedA;
+  out[nextIdx] = updatedB;
+  const insertAt = segIdx + 1;
+  out.splice(insertAt, 0, inserted);
+  return { nodes: out, insertedIndex: insertAt };
+}
+
+/** Extracts a crisp transparent PNG cutout using exact Figma-style cubic Bezier CutoutNodes */
+export async function cutoutImageBezier(
+  src: string,
+  normNodes: CutoutNode[],
+  options: CutoutOptions = {}
+): Promise<{ dataUrl: string; width: number; height: number } | null> {
+  if (normNodes.length < 3) return null;
+  const img = await loadImg(src);
+  if (!img || img.naturalWidth === 0 || img.naturalHeight === 0) return null;
+
+  const { flippedX = false, featherPx = 2, stickerBorder = false } = options;
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+
+  const pxNodes: CutoutNode[] = normNodes.map((nd) => ({
+    x: nd.x * iw,
+    y: nd.y * ih,
+    hIn: nd.hIn ? [nd.hIn[0] * iw, nd.hIn[1] * ih] : [0, 0],
+    hOut: nd.hOut ? [nd.hOut[0] * iw, nd.hOut[1] * ih] : [0, 0],
+    mode: nd.mode,
+  }));
+
+  // Sample true cubic curve bounds so outward-curved arcs are never clipped
+  let minX = iw;
+  let minY = ih;
+  let maxX = 0;
+  let maxY = 0;
+  for (let i = 0; i < pxNodes.length; i++) {
+    const a = pxNodes[i];
+    const b = pxNodes[(i + 1) % pxNodes.length];
+    for (let s = 0; s <= 16; s++) {
+      const [bx, by] = evalCubicBezier(a, b, s / 16);
+      const cx = Math.max(0, Math.min(iw, bx));
+      const cy = Math.max(0, Math.min(ih, by));
+      if (cx < minX) minX = cx;
+      if (cx > maxX) maxX = cx;
+      if (cy < minY) minY = cy;
+      if (cy > maxY) maxY = cy;
+    }
+  }
+
+  const feather = Math.max(0, Math.min(12, featherPx));
+  const pad = Math.ceil(feather * 2) + 2;
+  const cropMinX = Math.max(0, Math.floor(minX) - pad);
+  const cropMinY = Math.max(0, Math.floor(minY) - pad);
+  const cropMaxX = Math.min(iw, Math.ceil(maxX) + pad);
+  const cropMaxY = Math.min(ih, Math.ceil(maxY) + pad);
+  const cropW = Math.max(4, cropMaxX - cropMinX);
+  const cropH = Math.max(4, cropMaxY - cropMinY);
+
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = cropW;
+  maskCanvas.height = cropH;
+  const mCtx = maskCanvas.getContext('2d');
+  if (!mCtx) return null;
+
+  mCtx.save();
+  if (feather > 0) mCtx.filter = `blur(${feather}px)`;
+  mCtx.fillStyle = '#000000';
+  mCtx.beginPath();
+  mCtx.moveTo(pxNodes[0].x - cropMinX, pxNodes[0].y - cropMinY);
+  for (let i = 0; i < pxNodes.length; i++) {
+    const a = pxNodes[i];
+    const b = pxNodes[(i + 1) % pxNodes.length];
+    const cp1x = a.x + (a.hOut?.[0] ?? 0) - cropMinX;
+    const cp1y = a.y + (a.hOut?.[1] ?? 0) - cropMinY;
+    const cp2x = b.x + (b.hIn?.[0] ?? 0) - cropMinX;
+    const cp2y = b.y + (b.hIn?.[1] ?? 0) - cropMinY;
+    mCtx.bezierCurveTo(cp1x, cp1y, cp2x, cp2y, b.x - cropMinX, b.y - cropMinY);
+  }
+  mCtx.closePath();
+  mCtx.fill();
+  mCtx.restore();
+
   const outCanvas = document.createElement('canvas');
   outCanvas.width = cropW;
   outCanvas.height = cropH;

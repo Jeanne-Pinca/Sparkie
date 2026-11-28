@@ -205,6 +205,17 @@ export interface BaseCanvasItem {
   order?: number;
 }
 
+export interface CutoutNode {
+  x: number;
+  y: number;
+  /** Incoming Bezier handle offset relative to (x, y) */
+  hIn?: [number, number];
+  /** Outgoing Bezier handle offset relative to (x, y) */
+  hOut?: [number, number];
+  /** 'smooth' keeps handles collinear; 'corner' allows sharp corners */
+  mode?: 'smooth' | 'corner';
+}
+
 export interface ImageItem extends BaseCanvasItem {
   type: 'image';
   src: string; // Data URL or Object URL
@@ -218,6 +229,7 @@ export interface ImageItem extends BaseCanvasItem {
   cutoutMeta?: {
     originalSrc: string;
     normPoints: [number, number][];
+    normNodes?: CutoutNode[];
     flippedX?: boolean;
     smoothCurve?: boolean;
     featherPx?: number;
