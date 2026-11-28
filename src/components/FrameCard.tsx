@@ -42,6 +42,7 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
   const setActiveLayer = useCanvasStore((s) => s.setActiveLayer);
   const pushHistory = useCanvasStore((s) => s.pushHistory);
   const showToast = useCanvasStore((s) => s.showToast);
+  const setLoadingMessage = useCanvasStore((s) => s.setLoadingMessage);
 
   const [isRenaming, setIsRenaming] = useState(false);
   const [nameDraft, setNameDraft] = useState(item.title);
@@ -173,6 +174,7 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
     e.stopPropagation();
     if (exporting) return;
     setExporting(true);
+    setLoadingMessage(`Exporting "${item.title || 'Frame'}" PNG...`);
     try {
       const state = useCanvasStore.getState();
       const scale = 2;
@@ -284,6 +286,7 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
       showToast('Could not export frame PNG');
     } finally {
       setExporting(false);
+      setLoadingMessage(null);
     }
   };
 

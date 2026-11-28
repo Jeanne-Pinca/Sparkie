@@ -18,6 +18,7 @@ export const ImageCutoutModal: React.FC<ImageCutoutModalProps> = ({ open, item, 
   const addImage = useCanvasStore((s) => s.addImage);
   const updateItem = useCanvasStore((s) => s.updateItem);
   const showToast = useCanvasStore((s) => s.showToast);
+  const setLoadingMessage = useCanvasStore((s) => s.setLoadingMessage);
 
   const stageRef = useRef<HTMLDivElement>(null);
   const isDrawingRef = useRef(false);
@@ -147,10 +148,11 @@ export const ImageCutoutModal: React.FC<ImageCutoutModalProps> = ({ open, item, 
   const handleExtract = async () => {
     if (points.length < 3 || busy) return;
     setBusy(true);
+    setLoadingMessage('Extracting scrapbook sticker...');
     try {
       const result = await cutoutImagePolygon(item.src, points, Boolean(item.flippedX));
       if (!result) {
-        showToast('Could not extract cutout');
+        showToast('Could not extract cutout from this image');
         return;
       }
       const scale = Math.min(1, 320 / Math.max(result.width, result.height));
@@ -166,8 +168,11 @@ export const ImageCutoutModal: React.FC<ImageCutoutModalProps> = ({ open, item, 
       }
       handleReset();
       onClose();
+    } catch {
+      showToast('Could not export cutout (remote image blocked)');
     } finally {
       setBusy(false);
+      setLoadingMessage(null);
     }
   };
 

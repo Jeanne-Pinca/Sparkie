@@ -21,6 +21,8 @@ export const App: React.FC = () => {
   const setBrowserSplitRatio = useCanvasStore((s) => s.setBrowserSplitRatio);
   const grayscaleMode = useCanvasStore((s) => s.grayscaleMode);
   const toast = useCanvasStore((s) => s.toast);
+  const loadingMessage = useCanvasStore((s) => s.loadingMessage);
+  const isSaving = useCanvasStore((s) => s.isSaving);
   const eyedropperTarget = useCanvasStore((s) => s.eyedropperTarget);
   const allowPenToType = useCanvasStore((s) => s.allowPenToType);
   const autoSaveMode = useCanvasStore((s) => s.autoSaveMode);
@@ -326,10 +328,30 @@ export const App: React.FC = () => {
 
       {toast && (
         <div
-          className="fixed top-14 left-1/2 -translate-x-1/2 z-50 px-4 py-1.5 rounded-full text-xs font-semibold text-white shadow-lg pointer-events-none"
+          className="fixed top-14 left-1/2 -translate-x-1/2 z-[140] px-4 py-1.5 rounded-full text-xs font-semibold text-white shadow-lg pointer-events-none"
           style={{ background: 'var(--accent)' }}
         >
           {toast}
+        </div>
+      )}
+
+      {/* Global Sparkie Loading Animation Pill (used across Cutout, Palette Extract, Export, Save/Open) */}
+      {(loadingMessage || isSaving) && (
+        <div
+          className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[150] glass-panel px-4 py-2 rounded-full border shadow-xl flex items-center gap-2.5 pointer-events-none select-none"
+          style={{
+            background: 'var(--bg-surface)',
+            borderColor: 'var(--accent)',
+            color: 'var(--text-main)',
+          }}
+        >
+          <span
+            className="w-4 h-4 rounded-full border-2 border-t-transparent animate-spin shrink-0"
+            style={{ borderColor: 'var(--accent)', borderTopColor: 'transparent' }}
+          />
+          <span className="text-xs font-semibold tracking-tight">
+            {loadingMessage || 'Saving Sparkie board...'}
+          </span>
         </div>
       )}
       {/* Auto-Updater Banner (checks GitHub Releases in Tauri Desktop app) */}

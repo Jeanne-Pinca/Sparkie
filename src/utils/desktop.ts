@@ -103,6 +103,16 @@ export async function readSparkieFileNative(path: string): Promise<string> {
   return invoke<string>('read_sparkie_file', { path });
 }
 
+export async function fetchImageDataUrlNative(url: string): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const { invoke } = await import('@tauri-apps/api/core');
+    return await invoke<string>('fetch_image_data_url', { url });
+  } catch {
+    return null;
+  }
+}
+
 export async function minimizeMainWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   const { getCurrentWindow } = await import('@tauri-apps/api/window');

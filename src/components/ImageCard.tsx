@@ -12,6 +12,7 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
   const updateItem = useCanvasStore((s) => s.updateItem);
   const addPaletteWithSwatches = useCanvasStore((s) => s.addPaletteWithSwatches);
   const showToast = useCanvasStore((s) => s.showToast);
+  const setLoadingMessage = useCanvasStore((s) => s.setLoadingMessage);
 
   const [cutoutOpen, setCutoutOpen] = useState(false);
   const [extracting, setExtracting] = useState(false);
@@ -23,6 +24,7 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
     e.stopPropagation();
     if (extracting) return;
     setExtracting(true);
+    setLoadingMessage('Extracting color palette...');
     try {
       const hexes = await extractDominantColors(item.src, 5);
       if (hexes.length === 0) {
@@ -39,6 +41,7 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
       showToast(`Extracted ${hexes.length} colors from "${cleanName}" ✦`);
     } finally {
       setExtracting(false);
+      setLoadingMessage(null);
     }
   };
 

@@ -905,6 +905,71 @@ mod win_tablet {
     }
 }
 
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i];
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] } else { 0 };
+        out.push(TABLE[(b0 >> 2) as usize] as char);
+        out.push(TABLE[(((b0 & 0x03) << 4) | (b1 >> 4)) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(TABLE[(((b1 & 0x0F) << 2) | (b2 >> 6)) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < bytes.len() {
+            out.push(TABLE[(b2 & 0x3F) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+#[tauri::command]
+async fn fetch_image_data_url(url: String) -> Result<String, String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("Only http(s) URLs are supported".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = std::process::Command::new("curl");
+        cmd.args([
+            "-sL",
+            "--max-time",
+            "15",
+            "-A",
+            CHROME_DESKTOP_UA,
+            &url,
+        ]);
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        let output = cmd.output().map_err(|e| format!("Failed to fetch image: {}", e))?;
+        if !output.status.success() || output.stdout.is_empty() {
+            return Err("Could not download remote image".into());
+        }
+        let bytes = output.stdout;
+        let mime = if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+            "image/png"
+        } else if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+            "image/webp"
+        } else if bytes.starts_with(b"GIF8") {
+            "image/gif"
+        } else {
+            "image/jpeg"
+        };
+        Ok(format!("data:{};base64,{}", mime, encode_base64(&bytes)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -939,7 +1004,8 @@ pub fn run() {
             pick_save_sparkie_path,
             pick_open_sparkie_path,
             write_sparkie_file,
-            read_sparkie_file
+            read_sparkie_file,
+            fetch_image_data_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sparkie");

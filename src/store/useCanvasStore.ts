@@ -164,6 +164,7 @@ interface CanvasState {
   eyedropperPreviewHex: string | null;
   isLoaded: boolean;
   toast: string | null;
+  loadingMessage: string | null;
 
   // Actions
   hydrate: () => Promise<void>;
@@ -250,6 +251,7 @@ interface CanvasState {
   toggleGrayscale: () => void;
   setAlwaysOnTop: (value: boolean) => void;
   showToast: (msg: string) => void;
+  setLoadingMessage: (msg: string | null) => void;
 
   // Board & File Management
   setBoardName: (name: string) => void;
@@ -719,6 +721,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   eyedropperPreviewHex: null,
   isLoaded: false,
   toast: null,
+  loadingMessage: null,
 
   hydrate: async () => {
     try {
@@ -1825,6 +1828,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => set({ toast: null }), 2200);
   },
+
+  setLoadingMessage: (loadingMessage) => set({ loadingMessage }),
 
   addImage: (src, name, x, y, width, height) => {
     get().pushHistory();

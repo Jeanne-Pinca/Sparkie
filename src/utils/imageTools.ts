@@ -1,17 +1,37 @@
+import { fetchImageDataUrlNative, isTauriRuntime } from './desktop';
+
 /**
  * Image Artist Utilities:
  * 1) extractDominantColors: pulls 5 distinct dominant hex colors from any reference image
  * 2) cutoutImagePolygon: extracts a crisp transparent PNG sticker from a freehand polygon
  */
 
-function loadImg(src: string): Promise<HTMLImageElement | null> {
+function loadImgRaw(src: string, useCors: boolean): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {
     const img = new Image();
-    if (!src.startsWith('data:')) img.crossOrigin = 'anonymous';
+    if (useCors && !src.startsWith('data:')) img.crossOrigin = 'anonymous';
     img.onload = () => resolve(img);
     img.onerror = () => resolve(null);
     img.src = src;
   });
+}
+
+async function loadImg(src: string): Promise<HTMLImageElement | null> {
+  if (!src) return null;
+  // Data & blob URLs load directly with zero CORS issues
+  if (src.startsWith('data:') || src.startsWith('blob:')) {
+    return loadImgRaw(src, false);
+  }
+  // For remote URLs (Pinterest, Google Images, etc.), use Tauri's native CORS-free fetcher first!
+  if (isTauriRuntime() && (src.startsWith('http://') || src.startsWith('https://'))) {
+    const dataUrl = await fetchImageDataUrlNative(src);
+    if (dataUrl) {
+      const loaded = await loadImgRaw(dataUrl, false);
+      if (loaded) return loaded;
+    }
+  }
+  // Browser fallback: try anonymous CORS
+  return loadImgRaw(src, true);
 }
 
 function rgbToHex(r: number, g: number, b: number): string {
