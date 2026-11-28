@@ -63,6 +63,8 @@ export const InfiniteCanvas: React.FC = () => {
   const liveCanvasRef = useRef<HTMLCanvasElement>(null);
   // Dedicated pure-alpha offscreen mask for live Soft Brush strokes (eliminates 8-bit premultiplied rainbow rings immediately!)
   const liveSoftMaskRef = useRef<HTMLCanvasElement | null>(null);
+  // Dedicated unmasked scratch canvas for real-time Alpha Lock live preview across all brushes
+  const liveAlphaScratchRef = useRef<HTMLCanvasElement | null>(null);
   // CSP-style Per-Layer Pixel Cache + O(1) Undo/Redo Bitmap Ring Buffer
   const layerCacheRef = useRef<Map<string, HTMLCanvasElement>>(new Map());
   const layerDomRefs = useRef<Map<string, HTMLCanvasElement>>(new Map());
@@ -662,6 +664,14 @@ export const InfiniteCanvas: React.FC = () => {
         mCtx.clearRect(0, 0, mask.width, mask.height);
       }
     }
+    const alphaScratch = liveAlphaScratchRef.current;
+    if (alphaScratch) {
+      const aCtx = alphaScratch.getContext('2d');
+      if (aCtx) {
+        aCtx.setTransform(1, 0, 0, 1, 0, 0);
+        aCtx.clearRect(0, 0, alphaScratch.width, alphaScratch.height);
+      }
+    }
   }, []);
 
   // --- CSP-STYLE FREE TRANSFORM ENGINE (Move, Scale, Rotate, Flip on Selection or Whole Layer) ---
@@ -1080,12 +1090,83 @@ export const InfiniteCanvas: React.FC = () => {
     [viewport, compositeVisibleLayers, clearLiveCanvas, commitSelectionPixelMove, eraseSelection]
   );
 
+  // Real-time Alpha Lock compositor: renders pre-stroke layerCache + source-atop(scratch) directly onto the layer's DOM canvas!
+  const blitAlphaLockedPreview = useCallback(
+    (layerId: string, scratch: HTMLCanvasElement) => {
+      const domC = layerDomRefs.current.get(layerId);
+      const lc = layerCacheRef.current.get(layerId);
+      if (!domC || !lc) return;
+      const dCtx = domC.getContext('2d');
+      if (!dCtx) return;
+
+      const row = flattenedRenderTree.find((r) => r.kind === 'layer' && r.id === layerId);
+      const effOpacity = row?.effectiveOpacity ?? 1;
+      const isClipped = Boolean((row?.data as { clippedToBelow?: boolean } | undefined)?.clippedToBelow);
+
+      let baseCache: HTMLCanvasElement | null = null;
+      if (isClipped) {
+        for (const r of flattenedRenderTree) {
+          if (r.kind !== 'layer') continue;
+          if (r.id === layerId) break;
+          if (!(r.data as { clippedToBelow?: boolean }).clippedToBelow && r.effectiveVisible) {
+            baseCache = layerCacheRef.current.get(r.id) ?? null;
+          }
+        }
+      }
+
+      dCtx.save();
+      dCtx.setTransform(1, 0, 0, 1, 0, 0);
+      dCtx.clearRect(0, 0, domC.width, domC.height);
+      // 1) Draw untouched pre-stroke layer pixels at full opacity into domC
+      dCtx.drawImage(lc, 0, 0);
+      // 2) Paint the live stroke STRICTLY inside existing non-transparent pixels via source-atop!
+      dCtx.globalCompositeOperation = 'source-atop';
+      dCtx.drawImage(scratch, 0, 0);
+      // 3) Apply optional Clipping Mask to layer below
+      if (baseCache) {
+        dCtx.globalCompositeOperation = 'destination-in';
+        dCtx.drawImage(baseCache, 0, 0);
+      }
+      // 4) Apply layer opacity cleanly if < 100%
+      if (effOpacity < 0.995) {
+        dCtx.globalCompositeOperation = 'destination-in';
+        dCtx.fillStyle = `rgba(0,0,0,${effOpacity})`;
+        dCtx.fillRect(0, 0, domC.width, domC.height);
+      }
+      dCtx.restore();
+    },
+    [flattenedRenderTree]
+  );
+
   // Redraw ONLY the single active stroke on the live canvas (used for Highlighter & Dotted)
   const redrawLiveFull = useCallback(() => {
     const canvas = liveCanvasRef.current;
     const stroke = activeStrokeRef.current;
     const sized = syncCanvasSize(canvas);
     if (!canvas || !sized || !stroke) return;
+
+    if (stroke.alphaLocked && !stroke.isEraser) {
+      let scratch = liveAlphaScratchRef.current;
+      if (!scratch) {
+        scratch = document.createElement('canvas');
+        liveAlphaScratchRef.current = scratch;
+      }
+      if (scratch.width !== canvas.width || scratch.height !== canvas.height) {
+        scratch.width = canvas.width;
+        scratch.height = canvas.height;
+      }
+      const sCtx = scratch.getContext('2d');
+      if (!sCtx) return;
+      sCtx.setTransform(sized.dpr, 0, 0, sized.dpr, 0, 0);
+      sCtx.clearRect(0, 0, sized.overscanW, sized.overscanH);
+      sCtx.save();
+      sCtx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
+      sCtx.scale(viewport.zoom, viewport.zoom);
+      renderStroke(sCtx, { ...stroke, alphaLocked: false }, false);
+      sCtx.restore();
+      blitAlphaLockedPreview(stroke.layerId ?? activeLayerId, scratch);
+      return;
+    }
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
@@ -1098,7 +1179,7 @@ export const InfiniteCanvas: React.FC = () => {
     ctx.scale(viewport.zoom, viewport.zoom);
     renderStroke(ctx, stroke, false);
     ctx.restore();
-  }, [viewport, syncCanvasSize]);
+  }, [viewport, syncCanvasSize, activeLayerId, blitAlphaLockedPreview]);
 
   useEffect(() => {
     redrawStatic();
@@ -2396,36 +2477,53 @@ export const InfiniteCanvas: React.FC = () => {
             }
             mCtx.restore();
 
-            // Copy pure alpha mask to liveCanvas and apply a single pure-RGB tint pass!
-            lCtx.save();
-            lCtx.setTransform(1, 0, 0, 1, 0, 0);
-            lCtx.clearRect(0, 0, live.width, live.height);
-            lCtx.drawImage(mask, 0, 0);
-            lCtx.globalCompositeOperation = 'source-in';
-            lCtx.fillStyle = stroke.color;
-            lCtx.fillRect(0, 0, live.width, live.height);
-            // Live Alpha Lock / Clipping Mask preview!
+            // Copy pure alpha mask to target (liveAlphaScratch when Alpha Lock is ON, else liveCanvas) and tint ONCE!
             if (stroke.alphaLocked) {
-              const lcMask = layerCacheRef.current.get(stroke.layerId ?? activeLayerId);
-              if (lcMask) {
-                lCtx.globalCompositeOperation = 'destination-in';
-                lCtx.drawImage(lcMask, 0, 0);
+              let scratch = liveAlphaScratchRef.current;
+              if (!scratch) {
+                scratch = document.createElement('canvas');
+                liveAlphaScratchRef.current = scratch;
               }
-            } else if (activeLayerObj?.clippedToBelow) {
-              let baseCache: HTMLCanvasElement | null = null;
-              for (const r of flattenedRenderTree) {
-                if (r.kind !== 'layer') continue;
-                if (r.id === (stroke.layerId ?? activeLayerId)) break;
-                if (!(r.data as { clippedToBelow?: boolean }).clippedToBelow && r.effectiveVisible) {
-                  baseCache = layerCacheRef.current.get(r.id) ?? null;
+              if (scratch.width !== live.width || scratch.height !== live.height) {
+                scratch.width = live.width;
+                scratch.height = live.height;
+              }
+              const sCtx = scratch.getContext('2d');
+              if (sCtx) {
+                sCtx.save();
+                sCtx.setTransform(1, 0, 0, 1, 0, 0);
+                sCtx.clearRect(0, 0, scratch.width, scratch.height);
+                sCtx.drawImage(mask, 0, 0);
+                sCtx.globalCompositeOperation = 'source-in';
+                sCtx.fillStyle = stroke.color;
+                sCtx.fillRect(0, 0, scratch.width, scratch.height);
+                sCtx.restore();
+                blitAlphaLockedPreview(stroke.layerId ?? activeLayerId, scratch);
+              }
+            } else {
+              lCtx.save();
+              lCtx.setTransform(1, 0, 0, 1, 0, 0);
+              lCtx.clearRect(0, 0, live.width, live.height);
+              lCtx.drawImage(mask, 0, 0);
+              lCtx.globalCompositeOperation = 'source-in';
+              lCtx.fillStyle = stroke.color;
+              lCtx.fillRect(0, 0, live.width, live.height);
+              if (activeLayerObj?.clippedToBelow) {
+                let baseCache: HTMLCanvasElement | null = null;
+                for (const r of flattenedRenderTree) {
+                  if (r.kind !== 'layer') continue;
+                  if (r.id === (stroke.layerId ?? activeLayerId)) break;
+                  if (!(r.data as { clippedToBelow?: boolean }).clippedToBelow && r.effectiveVisible) {
+                    baseCache = layerCacheRef.current.get(r.id) ?? null;
+                  }
+                }
+                if (baseCache) {
+                  lCtx.globalCompositeOperation = 'destination-in';
+                  lCtx.drawImage(baseCache, 0, 0);
                 }
               }
-              if (baseCache) {
-                lCtx.globalCompositeOperation = 'destination-in';
-                lCtx.drawImage(baseCache, 0, 0);
-              }
+              lCtx.restore();
             }
-            lCtx.restore();
           }
         }
         return;
@@ -2438,9 +2536,22 @@ export const InfiniteCanvas: React.FC = () => {
         stroke.brush === 'oil' ||
         stroke.brush === 'denseSketch'
       ) {
-        const canvas = liveCanvasRef.current;
-        const ctx = canvas?.getContext('2d');
-        if (ctx) {
+        const live = liveCanvasRef.current;
+        let targetCanvas: HTMLCanvasElement | null = live;
+        if (stroke.alphaLocked && live && live.width > 0 && live.height > 0) {
+          let scratch = liveAlphaScratchRef.current;
+          if (!scratch) {
+            scratch = document.createElement('canvas');
+            liveAlphaScratchRef.current = scratch;
+          }
+          if (scratch.width !== live.width || scratch.height !== live.height) {
+            scratch.width = live.width;
+            scratch.height = live.height;
+          }
+          targetCanvas = scratch;
+        }
+        const ctx = targetCanvas?.getContext('2d');
+        if (ctx && targetCanvas) {
           const { dpr, offsetX, offsetY } = canvasRectRef.current;
           ctx.save();
           ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -2511,25 +2622,23 @@ export const InfiniteCanvas: React.FC = () => {
             }
           }
           ctx.restore();
-          // Live Alpha Lock / Clipping Mask preview for Ballpoint, Pencil, Dense Sketch & Oil!
-          if (stroke.alphaLocked || activeLayerObj?.clippedToBelow) {
-            let maskCanvas: HTMLCanvasElement | null = null;
-            if (stroke.alphaLocked) {
-              maskCanvas = layerCacheRef.current.get(stroke.layerId ?? activeLayerId) ?? null;
-            } else if (activeLayerObj?.clippedToBelow) {
-              for (const r of flattenedRenderTree) {
-                if (r.kind !== 'layer') continue;
-                if (r.id === (stroke.layerId ?? activeLayerId)) break;
-                if (!(r.data as { clippedToBelow?: boolean }).clippedToBelow && r.effectiveVisible) {
-                  maskCanvas = layerCacheRef.current.get(r.id) ?? null;
-                }
+          // Real-time Alpha Lock or Clipping Mask preview!
+          if (stroke.alphaLocked) {
+            blitAlphaLockedPreview(stroke.layerId ?? activeLayerId, targetCanvas);
+          } else if (activeLayerObj?.clippedToBelow) {
+            let baseCache: HTMLCanvasElement | null = null;
+            for (const r of flattenedRenderTree) {
+              if (r.kind !== 'layer') continue;
+              if (r.id === (stroke.layerId ?? activeLayerId)) break;
+              if (!(r.data as { clippedToBelow?: boolean }).clippedToBelow && r.effectiveVisible) {
+                baseCache = layerCacheRef.current.get(r.id) ?? null;
               }
             }
-            if (maskCanvas) {
+            if (baseCache) {
               ctx.save();
               ctx.setTransform(1, 0, 0, 1, 0, 0);
               ctx.globalCompositeOperation = 'destination-in';
-              ctx.drawImage(maskCanvas, 0, 0);
+              ctx.drawImage(baseCache, 0, 0);
               ctx.restore();
             }
           }
@@ -2735,13 +2844,15 @@ export const InfiniteCanvas: React.FC = () => {
 
           // 2) Blit finished stroke synchronously into layer cache (respecting Alpha Lock via source-atop!)
           const lCtx = lc.getContext('2d');
-          if (lCtx) {
+          const commitSource =
+            finished.alphaLocked && liveAlphaScratchRef.current ? liveAlphaScratchRef.current : live;
+          if (lCtx && commitSource) {
             lCtx.save();
             lCtx.setTransform(1, 0, 0, 1, 0, 0);
             if (finished.alphaLocked) {
               lCtx.globalCompositeOperation = 'source-atop';
             }
-            lCtx.drawImage(live, 0, 0);
+            lCtx.drawImage(commitSource, 0, 0);
             lCtx.restore();
           }
           compositeVisibleLayers();
