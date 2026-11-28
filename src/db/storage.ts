@@ -41,10 +41,16 @@ interface MetaRecord {
   value: string;
 }
 
+interface FileHandleRecord {
+  boardId: string;
+  handle: any;
+}
+
 class SparkieDatabase extends Dexie {
   boards!: EntityTable<BoardRecord, 'id'>;
   studioFolders!: EntityTable<StudioFolder, 'id'>;
   meta!: EntityTable<MetaRecord, 'key'>;
+  fileHandles!: EntityTable<FileHandleRecord, 'boardId'>;
 
   constructor() {
     super('sparkie_db');
@@ -56,10 +62,34 @@ class SparkieDatabase extends Dexie {
       studioFolders: 'id, updatedAt',
       meta: 'key',
     });
+    this.version(3).stores({
+      boards: 'id, folderId, updatedAt',
+      studioFolders: 'id, updatedAt',
+      meta: 'key',
+      fileHandles: 'boardId',
+    });
   }
 }
 
 export const db = new SparkieDatabase();
+
+export async function saveBoardFileHandle(boardId: string, handle: any): Promise<void> {
+  if (!handle) return;
+  try {
+    await db.fileHandles.put({ boardId, handle });
+  } catch {
+    // Non-critical if handle is not structured-cloneable
+  }
+}
+
+export async function loadBoardFileHandle(boardId: string): Promise<any | null> {
+  try {
+    const rec = await db.fileHandles.get(boardId);
+    return rec?.handle ?? null;
+  } catch {
+    return null;
+  }
+}
 
 export const DEFAULT_BOARD_ID = 'default-studio';
 

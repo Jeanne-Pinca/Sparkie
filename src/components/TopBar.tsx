@@ -25,6 +25,7 @@ import {
   isTauriRuntime,
   minimizeMainWindow,
   setWindowAlwaysOnTop,
+  startDraggingMainWindow,
   toggleMaximizeMainWindow,
 } from '../utils/desktop';
 import { getDisplayFileName } from '../utils/sparkieFile';
@@ -172,6 +173,18 @@ export const TopBar: React.FC = () => {
 
       <header
         data-tauri-drag-region
+        onMouseDown={(e) => {
+          if (!inTauri || e.button !== 0) return;
+          const target = e.target as HTMLElement;
+          if (target.closest('button, input, a, select, textarea, [data-no-drag="true"]')) {
+            return;
+          }
+          if (e.detail === 2) {
+            void toggleMaximizeMainWindow();
+          } else {
+            void startDraggingMainWindow();
+          }
+        }}
         onMouseEnter={() => setIsHovered(true)}
         onMouseLeave={() => setIsHovered(false)}
         className={`h-10 px-2.5 flex items-center justify-between border-b z-40 shrink-0 select-none transition-all duration-300 ease-out ${
@@ -189,7 +202,10 @@ export const TopBar: React.FC = () => {
         }}
       >
         {/* Left: Sparkie squircle logo + Browser-style Tab Strip */}
-        <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden pr-2">
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-1.5 min-w-0 flex-1 overflow-hidden pr-2"
+        >
           {/* Sparkie Brand Squircle (Matching user screenshot) */}
           <button
             type="button"
@@ -205,7 +221,10 @@ export const TopBar: React.FC = () => {
           </button>
 
           {/* Browser-style Tab Bar */}
-          <div className="flex items-center min-w-0 flex-1 overflow-x-auto no-scrollbar py-0.5">
+          <div
+            data-tauri-drag-region
+            className="flex items-center min-w-0 flex-1 overflow-x-auto no-scrollbar py-0.5"
+          >
             {/* 1. Folders Tab */}
             {(() => {
               const active = activeTab === 'folders';
@@ -240,6 +259,7 @@ export const TopBar: React.FC = () => {
               return (
                 <div key={tab.id} className="flex items-center shrink-0">
                   <div
+                    data-no-drag="true"
                     onClick={() => setActiveBoardTabId(tab.id)}
                     onDoubleClick={() => {
                       setEditingTabId(tab.id);

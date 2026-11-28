@@ -306,13 +306,7 @@ mod win_eyedropper {
                     STATE.with(|cell| {
                         if let Some(st) = cell.borrow_mut().as_mut() {
                             if st.release_alt_to_pick {
-                                st.picked = Some(sample_hex(
-                                    st.hdc_snap,
-                                    st.cursor_x,
-                                    st.cursor_y,
-                                    st.width,
-                                    st.height,
-                                ));
+                                // Only close eyedropper on Alt release — never pick without clicking!
                                 should_close = true;
                             }
                         }
@@ -333,9 +327,7 @@ mod win_eyedropper {
                 STATE.with(|cell| {
                     if let Some(st) = cell.borrow_mut().as_mut() {
                         if st.release_alt_to_pick && !alt_down {
-                            let mut pt = Point { x: st.cursor_x, y: st.cursor_y };
-                            unsafe { GetCursorPos(&mut pt) };
-                            st.picked = Some(sample_hex(st.hdc_snap, pt.x, pt.y, st.width, st.height));
+                            // Only close eyedropper on Alt release — never pick without clicking!
                             should_close = true;
                         }
                     }

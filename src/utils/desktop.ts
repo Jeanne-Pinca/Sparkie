@@ -121,6 +121,12 @@ export async function closeMainWindow(): Promise<void> {
   await getCurrentWindow().close();
 }
 
+export async function startDraggingMainWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { getCurrentWindow } = await import('@tauri-apps/api/window');
+  await getCurrentWindow().startDragging();
+}
+
 /**
  * Picks a color from anywhere on screen using the browser EyeDropper API (Chrome/Edge fallback).
  */

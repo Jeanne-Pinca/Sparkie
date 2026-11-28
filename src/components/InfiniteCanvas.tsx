@@ -682,19 +682,23 @@ export const InfiniteCanvas: React.FC = () => {
 
   // Debounced thumbnail generation only when artwork/items change (not while actively panning/zooming!)
   useEffect(() => {
+    let cancelled = false;
     const timer = setTimeout(() => {
-      const thumb = generateBoardThumbnail(
-        staticCanvasRef.current,
-        canvasRectRef.current,
-        items,
-        viewport
-      );
-      if (thumb) {
-        setBoardThumbnail(thumb);
-      }
-    }, 6000);
+      void (async () => {
+        const thumb = await generateBoardThumbnail(
+          staticCanvasRef.current,
+          canvasRectRef.current,
+          items,
+          viewport
+        );
+        if (!cancelled && thumb) {
+          setBoardThumbnail(thumb);
+        }
+      })();
+    }, 4500);
 
     return () => {
+      cancelled = true;
       clearTimeout(timer);
     };
   }, [strokes.length, items.length, setBoardThumbnail]);
@@ -883,43 +887,63 @@ export const InfiniteCanvas: React.FC = () => {
     };
   }, [placeImageFile, showToast, deleteSelected, selectAll]);
 
-  // Smooth zoom toward cursor (or Ctrl+Alt+Wheel to quickly change brush size!)
-  // 144fps GPU-accelerated Zoom (zero CPU stroke redraw while zooming; crisp rasterize 140ms after settling!)
+  // Smooth rAF-coalesced GPU-accelerated Zoom (zero wheel jitter, zero dropped frames, 100% aligned!)
+  const pendingZoomRef = useRef<{ anchorX: number; anchorY: number; factor: number; rafId: number | null }>({
+    anchorX: 0,
+    anchorY: 0,
+    factor: 1,
+    rafId: null,
+  });
+
   const applyGpuZoom = useCallback(
     (anchorX: number, anchorY: number, zoomFactor: number) => {
-      const cur = useCanvasStore.getState().viewport;
-      const nextZoom = Math.min(4, Math.max(0.2, cur.zoom * zoomFactor));
-      const worldX = (anchorX - cur.x) / cur.zoom;
-      const worldY = (anchorY - cur.y) / cur.zoom;
-      const nextVp = {
-        zoom: nextZoom,
-        x: anchorX - worldX * nextZoom,
-        y: anchorY - worldY * nextZoom,
-      };
+      const pz = pendingZoomRef.current;
+      pz.anchorX = anchorX;
+      pz.anchorY = anchorY;
+      pz.factor *= zoomFactor;
 
-      isZoomingRef.current = true;
-      const base = zoomBaseViewportRef.current ?? cur;
-      const scale = nextVp.zoom / base.zoom;
-      const tx = nextVp.x - base.x * scale;
-      const ty = nextVp.y - base.y * scale;
-      const gpuMatrix = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+      if (pz.rafId !== null) return;
+      pz.rafId = requestAnimationFrame(() => {
+        const factor = pz.factor;
+        const ax = pz.anchorX;
+        const ay = pz.anchorY;
+        pz.factor = 1;
+        pz.rafId = null;
 
-      const originX = canvasRectRef.current.offsetX;
-      const originY = canvasRectRef.current.offsetY;
-      for (const domC of layerDomRefs.current.values()) {
-        domC.style.transformOrigin = `${originX}px ${originY}px`;
-        domC.style.transform = gpuMatrix;
-      }
+        const cur = useCanvasStore.getState().viewport;
+        const nextZoom = Math.min(4, Math.max(0.2, cur.zoom * factor));
+        const worldX = (ax - cur.x) / cur.zoom;
+        const worldY = (ay - cur.y) / cur.zoom;
+        const nextVp = {
+          zoom: nextZoom,
+          x: ax - worldX * nextZoom,
+          y: ay - worldY * nextZoom,
+        };
 
-      setViewport(nextVp);
+        isZoomingRef.current = true;
+        const base = zoomBaseViewportRef.current ?? cur;
+        const scale = nextVp.zoom / base.zoom;
+        const tx = nextVp.x - base.x * scale;
+        const ty = nextVp.y - base.y * scale;
+        const gpuMatrix = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
 
-      // Debounce crisp static rasterization until zooming pauses (pure 144fps GPU transform during wheeling)
-      if (zoomDebounceRef.current) clearTimeout(zoomDebounceRef.current);
-      zoomDebounceRef.current = setTimeout(() => {
-        isZoomingRef.current = false;
-        zoomDebounceRef.current = null;
-        redrawStaticRef.current();
-      }, 110);
+        const originX = canvasRectRef.current.offsetX;
+        const originY = canvasRectRef.current.offsetY;
+        for (const domC of layerDomRefs.current.values()) {
+          domC.style.transformOrigin = `${originX}px ${originY}px`;
+          domC.style.transform = gpuMatrix;
+        }
+
+        setViewport(nextVp);
+
+        // Debounce crisp static rasterization until zooming pauses (pure 144fps GPU transform during wheeling)
+        if (zoomDebounceRef.current) clearTimeout(zoomDebounceRef.current);
+        zoomDebounceRef.current = setTimeout(() => {
+          isZoomingRef.current = false;
+          zoomDebounceRef.current = null;
+          redrawStaticRef.current();
+        }, 120);
+      });
     },
     [setViewport]
   );
@@ -936,7 +960,9 @@ export const InfiniteCanvas: React.FC = () => {
 
     const mouseX = canvasFlippedX ? rect.width - (e.clientX - rect.left) : e.clientX - rect.left;
     const mouseY = e.clientY - rect.top;
-    const zoomFactor = e.deltaY < 0 ? 1.1 : 1 / 1.1;
+    // Normalize wheel/trackpad delta for silky continuous exponential zoom
+    const clampedDelta = Math.max(-140, Math.min(140, e.deltaY));
+    const zoomFactor = Math.exp(-clampedDelta * 0.00145);
     applyGpuZoom(mouseX, mouseY, zoomFactor);
   };
 
@@ -1441,8 +1467,9 @@ export const InfiniteCanvas: React.FC = () => {
           if (dist < 1.5 && liquifyMode === 'push') return;
 
           const radiusPx = (liquifySize * viewport.zoom * dpr) / 2;
-          const stepSize = Math.max(4, radiusPx * 0.35);
-          const steps = Math.max(1, Math.min(3, Math.ceil(dist / stepSize)));
+          // CSP-style dense sub-stepping so fast strokes warp continuously like wet clay
+          const stepSize = Math.max(2, radiusPx * 0.2);
+          const steps = Math.max(1, Math.min(12, Math.ceil(dist / stepSize)));
           const stepDx = totalDx / steps;
           const stepDy = totalDy / steps;
 

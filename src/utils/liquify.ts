@@ -19,7 +19,8 @@ export function createLiquifySession(srcImgData: ImageData): LiquifySession {
   const { width, height } = srcImgData;
   const origPixels = new Uint8ClampedArray(srcImgData.data);
   const outImgData = new ImageData(new Uint8ClampedArray(srcImgData.data), width, height);
-  const gridScale = 4;
+  // CSP-style fine 2px displacement field for velvety-smooth, non-blocky lineart warping
+  const gridScale = 2;
   const gridW = Math.max(2, Math.ceil(width / gridScale) + 1);
   const gridH = Math.max(2, Math.ceil(height / gridScale) + 1);
   return {
@@ -68,8 +69,9 @@ export function stepLiquifySession(
   const gMinY = Math.max(0, Math.floor(minY / gridScale));
   const gMaxY = Math.min(gridH - 1, Math.ceil(maxY / gridScale));
 
-  const pushScale = Math.min(1.1, strength * 0.85);
-  const radialScale = strength * 0.22;
+  // CSP-style responsive clay-like strength curve & smooth cosine bell falloff
+  const pushScale = Math.min(1.0, 0.25 + strength * 0.75);
+  const radialScale = 0.06 + strength * 0.24;
   const isPush = mode === 'push';
   const isExpand = mode === 'expand';
 
@@ -95,8 +97,9 @@ export function stepLiquifySession(
       const distSq = ox * ox + oySq;
       if (distSq >= rSq) continue;
 
+      // CSP velvety bell-curve falloff (smooth zero derivative at center AND outer rim)
       const norm = 1 - distSq * invRSq;
-      const falloff = norm * norm;
+      const falloff = norm * norm * (3 - 2 * norm) * norm;
 
       let stepOx = 0;
       let stepOy = 0;

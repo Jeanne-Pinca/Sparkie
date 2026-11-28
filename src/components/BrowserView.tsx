@@ -7,7 +7,6 @@ import {
   RotateCw,
   Search,
   Sparkles,
-  Tv,
   Zap,
 } from 'lucide-react';
 import {
@@ -170,161 +169,144 @@ export const BrowserView: React.FC<BrowserViewProps> = ({ isSplitPane = false })
       className="flex-1 w-full h-full flex flex-col overflow-hidden select-none"
       style={{ background: 'var(--bg-canvas)' }}
     >
-      {/* Top Address & Navigation Bar */}
+      {/* Sleek Pastel Address & Control Bar */}
       <div
-        className="px-3 py-2 border-b flex flex-wrap items-center gap-1.5 shrink-0 z-30"
+        className="px-3 pt-2.5 pb-2 border-b flex flex-col gap-2 shrink-0 z-30"
         style={{ background: 'var(--bg-sidebar)', borderColor: 'var(--border-subtle)' }}
       >
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void handleNavigate(inputUrl);
-          }}
-          className="flex-1 min-w-[200px] flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border shadow-2xs"
-          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-        >
-          <Search size={13} style={{ color: 'var(--text-muted)' }} />
-          <input
-            type="text"
-            value={inputUrl}
-            onChange={(e) => setInputUrl(e.target.value)}
-            placeholder="Search YouTube, Pinterest, Google..."
-            className="flex-1 bg-transparent text-xs outline-none font-medium"
-            style={{ color: 'var(--text-main)' }}
-          />
-          <button
-            type="submit"
-            className="px-2 py-0.5 rounded text-[11px] font-bold text-white transition-opacity hover:opacity-90"
-            style={{ background: 'var(--accent)' }}
+        <div className="flex items-center gap-1.5">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleNavigate(inputUrl);
+            }}
+            className="flex-1 min-w-0 flex items-center gap-1.5 pl-3 pr-1.5 py-1 rounded-full border shadow-2xs transition-all focus-within:ring-2 focus-within:ring-[#E57399]/25"
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
-            Go
-          </button>
+            <Search size={12} className="shrink-0" style={{ color: 'var(--accent)' }} />
+            <input
+              type="text"
+              value={inputUrl}
+              onChange={(e) => setInputUrl(e.target.value)}
+              placeholder="Search Pinterest, YouTube, or enter a URL..."
+              className="flex-1 min-w-0 bg-transparent text-xs outline-none font-medium"
+              style={{ color: 'var(--text-main)' }}
+            />
+            <button
+              type="button"
+              onClick={() => void handleNavigate(inputUrl)}
+              className="w-6 h-6 rounded-full flex items-center justify-center hover:bg-black/5 transition-colors shrink-0"
+              style={{ color: 'var(--text-muted)' }}
+              title="Reload"
+            >
+              <RotateCw size={11} />
+            </button>
+            <button
+              type="submit"
+              className="px-2.5 py-1 rounded-full text-[11px] font-semibold text-white transition-opacity hover:opacity-90 shrink-0"
+              style={{ background: 'var(--accent)' }}
+            >
+              Go
+            </button>
+          </form>
+
+          {/* Sleep Tab RAM Saver Toggle */}
           <button
             type="button"
-            onClick={() => void handleNavigate(inputUrl)}
-            className="p-1 rounded-md hover:opacity-75 transition-opacity"
-            style={{ color: 'var(--text-muted)' }}
-            title="Reload"
-          >
-            <RotateCw size={11} />
-          </button>
-        </form>
-
-        {/* 1-Click YouTube and Pinterest Quick Buttons */}
-        <button
-          type="button"
-          onClick={() => void handleNavigate('https://www.youtube.com')}
-          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shadow-2xs hover:opacity-90 transition-all shrink-0 active:scale-95"
-          style={{ background: '#FF0000' }}
-          title="Watch YouTube videos or music while drawing"
-        >
-          <Tv size={12} />
-          <span>YouTube</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => void handleNavigate('https://www.pinterest.com')}
-          className="px-2.5 py-1.5 rounded-lg text-xs font-semibold text-white flex items-center gap-1 shadow-2xs hover:opacity-90 transition-all shrink-0 active:scale-95"
-          style={{ background: '#E60023' }}
-          title="Browse Pinterest boards and pins"
-        >
-          <span>📌 Pinterest</span>
-        </button>
-
-        {/* Sleep Tab RAM Saver Toggle */}
-        <button
-          type="button"
-          onClick={() => {
-            const next = !isBrowserHibernated;
-            setBrowserIsHibernated(next);
-            if (next && inTauri) {
-              void hideInAppBrowser();
-              isBrowserRunningRef.current = false;
-            } else {
-              void updateNativeBounds(true);
+            onClick={() => {
+              const next = !isBrowserHibernated;
+              setBrowserIsHibernated(next);
+              if (next && inTauri) {
+                void hideInAppBrowser();
+                isBrowserRunningRef.current = false;
+              } else {
+                void updateNativeBounds(true);
+              }
+              showToast(next ? 'Browser put to sleep (0 MB RAM)' : 'Browser woken up!');
+            }}
+            className="h-8 px-2.5 rounded-full text-[11px] font-medium border flex items-center gap-1 transition-all hover:opacity-90 shrink-0"
+            style={{
+              background: isBrowserHibernated ? 'var(--accent-soft)' : 'var(--bg-surface)',
+              borderColor: isBrowserHibernated ? 'var(--accent)' : 'var(--border-subtle)',
+              color: isBrowserHibernated ? 'var(--accent)' : 'var(--text-main)',
+            }}
+            title={
+              isBrowserHibernated
+                ? 'Browser is Sleeping (0 MB RAM). Click to wake up!'
+                : 'Sleep browser to release RAM & GPU'
             }
-            showToast(next ? 'Browser put to sleep (0 MB RAM)' : 'Browser woken up!');
-          }}
-          className={`px-2 py-1.5 rounded-lg text-xs font-medium border flex items-center gap-1 transition-all hover:opacity-90 shrink-0 ${
-            isBrowserHibernated ? 'shadow-2xs font-semibold' : ''
-          }`}
-          style={{
-            background: isBrowserHibernated ? 'var(--accent-soft)' : 'var(--bg-surface)',
-            borderColor: isBrowserHibernated ? 'var(--accent)' : 'var(--border-subtle)',
-            color: isBrowserHibernated ? 'var(--accent)' : 'var(--text-main)',
-          }}
-          title={
-            isBrowserHibernated
-              ? 'Browser is Sleeping (0 MB RAM). Click to wake up!'
-              : 'Sleep browser to release RAM & GPU'
-          }
-        >
-          {isBrowserHibernated ? <Zap size={12} /> : <Moon size={12} />}
-          <span className="hidden sm:inline">{isBrowserHibernated ? 'Wake' : 'Sleep'}</span>
-        </button>
+          >
+            {isBrowserHibernated ? <Zap size={12} /> : <Moon size={12} />}
+            <span className="hidden sm:inline">{isBrowserHibernated ? 'Wake' : 'Sleep'}</span>
+          </button>
 
-        <button
-          type="button"
-          onClick={() => void handleOpenExternal()}
-          className="p-1.5 rounded-lg border flex items-center justify-center hover:opacity-85 shrink-0"
-          style={{
-            background: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-muted)',
-          }}
-          title="Open in your default external browser"
-        >
-          <ExternalLink size={13} />
-        </button>
-
-        {isSplitPane && (
           <button
             type="button"
-            onClick={toggleBrowserSplit}
-            className="p-1.5 rounded-lg border flex items-center justify-center hover:opacity-80 shrink-0"
+            onClick={() => void handleOpenExternal()}
+            className="w-8 h-8 rounded-full border flex items-center justify-center hover:opacity-85 shrink-0 transition-opacity"
             style={{
               background: 'var(--bg-surface)',
               borderColor: 'var(--border-subtle)',
               color: 'var(--text-muted)',
             }}
-            title="Close Split-Screen"
+            title="Open in your default external browser"
           >
-            <PanelRightClose size={13} />
+            <ExternalLink size={12} />
           </button>
-        )}
-      </div>
 
-      {/* Quick Destination Strip */}
-      <div
-        className="px-3 py-1.5 border-b flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0 text-xs"
-        style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-      >
-        <span className="text-[11px] font-semibold text-muted shrink-0 flex items-center gap-1 mr-1">
-          <Globe size={11} style={{ color: 'var(--accent)' }} />
-          <span>Quick:</span>
-        </span>
+          {isSplitPane && (
+            <button
+              type="button"
+              onClick={toggleBrowserSplit}
+              className="w-8 h-8 rounded-full border flex items-center justify-center hover:opacity-85 shrink-0 transition-opacity"
+              style={{
+                background: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)',
+              }}
+              title="Close Split-Screen"
+            >
+              <PanelRightClose size={12} />
+            </button>
+          )}
+        </div>
 
-        {QUICK_DESTINATIONS.map((dest) => (
-          <button
-            key={dest.label}
-            type="button"
-            onClick={() => void handleNavigate(dest.url)}
-            className="px-2 py-0.5 rounded text-[11px] font-medium border hover:opacity-85 shrink-0 flex items-center gap-1 transition-all"
-            style={{
-              background: currentUrl === dest.url ? 'var(--accent-soft)' : 'var(--bg-canvas)',
-              borderColor: currentUrl === dest.url ? 'var(--accent)' : 'var(--border-subtle)',
-              color: currentUrl === dest.url ? 'var(--accent)' : 'var(--text-main)',
-            }}
+        {/* Sleek Pastel Quick Destination Strip (scrollbar hidden) */}
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+          <span
+            className="text-[10px] font-semibold uppercase tracking-wider shrink-0 flex items-center gap-1 mr-0.5 opacity-65"
+            style={{ color: 'var(--text-muted)' }}
           >
-            <span>{dest.icon}</span>
-            <span>{dest.label}</span>
-          </button>
-        ))}
+            <Globe size={10} style={{ color: 'var(--accent)' }} />
+          </span>
 
-        <div className="ml-auto text-[10px] text-muted shrink-0 flex items-center gap-1 font-medium hidden md:flex">
-          <Sparkles size={11} style={{ color: 'var(--accent)' }} />
-          <span>Native In-App Chromium</span>
+          {QUICK_DESTINATIONS.map((dest) => {
+            const isActive = currentUrl.startsWith(dest.url);
+            return (
+              <button
+                key={dest.label}
+                type="button"
+                onClick={() => void handleNavigate(dest.url)}
+                className="px-2.5 py-1 rounded-full text-[11px] font-medium border hover:opacity-90 shrink-0 flex items-center gap-1 transition-all active:scale-95"
+                style={{
+                  background: isActive ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  borderColor: isActive ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: isActive ? 'var(--accent)' : 'var(--text-main)',
+                }}
+              >
+                <span className="text-[11px]">{dest.icon}</span>
+                <span>{dest.label}</span>
+              </button>
+            );
+          })}
+
+          <div
+            className="ml-auto text-[10px] shrink-0 items-center gap-1 font-medium hidden lg:flex opacity-65"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <Sparkles size={10} style={{ color: 'var(--accent)' }} />
+            <span>In-App Browser</span>
+          </div>
         </div>
       </div>
 

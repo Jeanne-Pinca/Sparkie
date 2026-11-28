@@ -8,7 +8,9 @@ import {
   listBoardSummaries,
   listStudioFolders,
   loadBoard,
+  loadBoardFileHandle,
   saveBoard,
+  saveBoardFileHandle,
   saveStudioFolder as persistStudioFolder,
   setActiveBoardId,
   DEFAULT_BOARD_ID,
@@ -533,11 +535,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
         const activeId = loadedLayers[loadedLayers.length - 1].id;
         const targetBoardId = saved.id || DEFAULT_BOARD_ID;
+        const savedHandle = await loadBoardFileHandle(targetBoardId);
         set({
           boardId: targetBoardId,
           boardName: saved.name || 'My Studio Board',
           boardFolderId: saved.folderId ?? null,
           boardFilePath: saved.filePath ?? null,
+          boardFileHandle: savedHandle,
           boardThumbnailUrl: saved.thumbnailUrl ?? null,
           boardTabs: [{ id: targetBoardId, boardId: targetBoardId, name: saved.name || 'My Studio Board' }],
           activeBoardTabId: targetBoardId,
@@ -632,12 +636,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       ? curTabs.map((t) => (t.id === existingTab.id ? { ...t, name: saved.name || 'Untitled Board' } : t))
       : [...curTabs, { id: saved.id, boardId: saved.id, name: saved.name || 'Untitled Board' }];
 
+    const savedHandle = await loadBoardFileHandle(saved.id);
     set({
       boardId: saved.id,
       boardName: saved.name || 'Untitled Board',
       boardFolderId: saved.folderId ?? null,
       boardFilePath: saved.filePath ?? null,
-      boardFileHandle: null,
+      boardFileHandle: savedHandle,
       boardThumbnailUrl: saved.thumbnailUrl ?? null,
       items: loadedItems,
       strokes: Array.isArray(saved.strokes) ? saved.strokes : [],
@@ -766,9 +771,13 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         }
       );
 
+      const nextHandle = result.handle || s.boardFileHandle;
+      if (nextHandle) {
+        await saveBoardFileHandle(s.boardId, nextHandle);
+      }
       set({
         boardFilePath: result.fileName,
-        boardFileHandle: result.handle || s.boardFileHandle,
+        boardFileHandle: nextHandle,
         isSaving: false,
       });
       await persistNow(get());
@@ -1251,7 +1260,69 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   resetViewport: () => {
-    set({ viewport: { x: 0, y: 0, zoom: 1 } });
+    const s = get();
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const it of s.items) {
+      if (it.visible === false) continue;
+      if (typeof it.x === 'number' && typeof it.y === 'number') {
+        minX = Math.min(minX, it.x);
+        minY = Math.min(minY, it.y);
+        maxX = Math.max(maxX, it.x + (it.width || 0));
+        maxY = Math.max(maxY, it.y + (it.height || 0));
+      }
+    }
+
+    for (const st of s.strokes) {
+      if (st.isEraser) continue;
+      if (st.stamp) {
+        minX = Math.min(minX, st.stamp.x);
+        minY = Math.min(minY, st.stamp.y);
+        maxX = Math.max(maxX, st.stamp.x + st.stamp.width);
+        maxY = Math.max(maxY, st.stamp.y + st.stamp.height);
+      } else if (Array.isArray(st.points)) {
+        const pad = (st.size || 4) * 0.5;
+        for (let i = 0; i < st.points.length; i += 2) {
+          const pt = st.points[i];
+          if (!pt) continue;
+          minX = Math.min(minX, pt[0] - pad);
+          minY = Math.min(minY, pt[1] - pad);
+          maxX = Math.max(maxX, pt[0] + pad);
+          maxY = Math.max(maxY, pt[1] + pad);
+        }
+      }
+    }
+
+    if (!isFinite(minX) || !isFinite(minY) || !isFinite(maxX) || !isFinite(maxY)) {
+      set({ viewport: { x: 0, y: 0, zoom: 1 } });
+      scheduleSave(get);
+      return;
+    }
+
+    const screenW = typeof window !== 'undefined' ? window.innerWidth : 1200;
+    const screenH = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const contentW = Math.max(40, maxX - minX);
+    const contentH = Math.max(40, maxY - minY);
+    const margin = 96;
+    const fitZoom = Math.min(
+      1,
+      (screenW - margin * 2) / contentW,
+      (screenH - margin * 2) / contentH
+    );
+    const nextZoom = Math.max(0.2, Math.min(1.5, fitZoom));
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
+
+    set({
+      viewport: {
+        zoom: nextZoom,
+        x: Math.round(screenW / 2 - centerX * nextZoom),
+        y: Math.round(screenH / 2 - centerY * nextZoom),
+      },
+    });
     scheduleSave(get);
   },
 
