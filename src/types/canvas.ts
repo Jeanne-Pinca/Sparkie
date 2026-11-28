@@ -214,6 +214,17 @@ export interface ImageItem extends BaseCanvasItem {
   showDetails?: boolean;
   /** Toggleable non-destructive white die-cut scrapbook sticker outline */
   stickerOutline?: boolean;
+  /** Stored non-destructive cutout metadata so users can re-open and adjust the cutout anytime */
+  cutoutMeta?: {
+    originalSrc: string;
+    normPoints: [number, number][];
+    flippedX?: boolean;
+    smoothCurve?: boolean;
+    featherPx?: number;
+    /** Natural pixel bounding rect of the original image for accurate re-editing */
+    origWidth: number;
+    origHeight: number;
+  };
 }
 
 export interface NoteItem extends BaseCanvasItem {

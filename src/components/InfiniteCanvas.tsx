@@ -258,12 +258,15 @@ export const InfiniteCanvas: React.FC = () => {
     points: [number, number][];
     closed: boolean;
     hoverPt: [number, number] | null;
+    /** When re-editing an existing cutout sticker, stores its previous src/size so Cancel restores cleanly */
+    editingBackup?: { src: string; width: number; height: number; flippedX?: boolean };
   } | null>(null);
   const cutoutDraftRef = useRef<{
     imageId: string;
     points: [number, number][];
     closed: boolean;
     hoverPt: [number, number] | null;
+    editingBackup?: { src: string; width: number; height: number; flippedX?: boolean };
   } | null>(null);
   const cutoutDrawingRef = useRef(false);
   const transformDragRef = useRef<{
@@ -1026,14 +1029,75 @@ export const InfiniteCanvas: React.FC = () => {
     }
   }, [tool, startTransformSession, commitTransformSession, cancelTransformSession]);
 
+  /** Simplifies a dense freehand cutout path down to clean, evenly-spaced draggable handles */
+  const simplifyCutoutHandles = useCallback((pts: [number, number][], maxHandles = 26): [number, number][] => {
+    if (pts.length <= maxHandles) return pts;
+    const step = pts.length / maxHandles;
+    const out: [number, number][] = [];
+    for (let i = 0; i < maxHandles; i++) {
+      out.push(pts[Math.floor(i * step)]);
+    }
+    return out;
+  }, []);
+
+  const cancelCutoutDraft = useCallback(() => {
+    const cur = cutoutDraftRef.current;
+    if (cur?.editingBackup) {
+      updateItem(cur.imageId, {
+        src: cur.editingBackup.src,
+        width: cur.editingBackup.width,
+        height: cur.editingBackup.height,
+        flippedX: cur.editingBackup.flippedX,
+      });
+    }
+    cutoutDrawingRef.current = false;
+    cutoutDraftRef.current = null;
+    setCutoutDraft(null);
+  }, [updateItem]);
+
   // Clear cutout draft whenever switching away from the Cutout tool
   useEffect(() => {
     if (tool !== 'cutout' && cutoutDraftRef.current) {
-      cutoutDrawingRef.current = false;
-      cutoutDraftRef.current = null;
-      setCutoutDraft(null);
+      cancelCutoutDraft();
     }
-  }, [tool]);
+  }, [tool, cancelCutoutDraft]);
+
+  // Re-open an existing cutout sticker's original image + editable vertex handles on "Edit Cut"!
+  useEffect(() => {
+    const onEditCutout = (ev: Event) => {
+      const id = (ev as CustomEvent<string>).detail;
+      const img = useCanvasStore
+        .getState()
+        .items.find((it): it is ImageItem => it.id === id && it.type === 'image');
+      if (!img?.cutoutMeta) return;
+      const meta = img.cutoutMeta;
+      const backup = { src: img.src, width: img.width, height: img.height, flippedX: img.flippedX };
+      // Restore original full image temporarily so the user can adjust handles freely!
+      updateItem(img.id, {
+        src: meta.originalSrc,
+        width: meta.origWidth,
+        height: meta.origHeight,
+        flippedX: meta.flippedX,
+      });
+      const worldPts: [number, number][] = meta.normPoints.map(([nx, ny]) => [
+        img.x + nx * meta.origWidth,
+        img.y + ny * meta.origHeight,
+      ]);
+      const draft = {
+        imageId: img.id,
+        points: worldPts,
+        closed: true,
+        hoverPt: null,
+        editingBackup: backup,
+      };
+      setTool('cutout');
+      cutoutDraftRef.current = draft;
+      setCutoutDraft(draft);
+      showToast('Drag any pink handle to adjust cutout • Click Update Sticker when done ✦');
+    };
+    window.addEventListener('sparkie-edit-cutout', onEditCutout);
+    return () => window.removeEventListener('sparkie-edit-cutout', onEditCutout);
+  }, [updateItem, setTool, showToast]);
 
   const worldToImageNorm = useCallback((img: ImageItem, wx: number, wy: number): [number, number] => {
     const cx = img.x + img.width / 2;
@@ -1091,15 +1155,25 @@ export const InfiniteCanvas: React.FC = () => {
         const scale = Math.min(1, 320 / Math.max(result.width, result.height));
         const w = Math.max(64, Math.round(result.width * scale));
         const h = Math.max(64, Math.round(result.height * scale));
-        if (replaceOriginal) {
+        const meta = {
+          originalSrc: targetImg.src,
+          normPoints: normPts,
+          flippedX: Boolean(targetImg.flippedX),
+          smoothCurve: cutoutMode === 'freehand',
+          featherPx: cutoutFeather,
+          origWidth: targetImg.width,
+          origHeight: targetImg.height,
+        };
+        if (replaceOriginal || draft.editingBackup) {
           updateItem(targetImg.id, {
             src: result.dataUrl,
             width: w,
             height: h,
             flippedX: false,
-            stickerOutline: cutoutStickerBorder,
+            stickerOutline: draft.editingBackup ? targetImg.stickerOutline : cutoutStickerBorder,
+            cutoutMeta: meta,
           });
-          showToast('Replaced image with smooth cutout ✦');
+          showToast(draft.editingBackup ? 'Updated sticker cutout ✦' : 'Replaced image with smooth cutout ✦');
         } else {
           const cleanName = targetImg.name.replace(/\.[^.]+$/, '');
           addImage(
@@ -1109,7 +1183,7 @@ export const InfiniteCanvas: React.FC = () => {
             targetImg.y,
             w,
             h,
-            { stickerOutline: cutoutStickerBorder }
+            { stickerOutline: cutoutStickerBorder, cutoutMeta: meta }
           );
           showToast('Extracted smooth scrapbook sticker ✦');
         }
@@ -1485,9 +1559,7 @@ export const InfiniteCanvas: React.FC = () => {
         setQuickBrushMenu(null);
         if (cutoutDraftRef.current) {
           e.preventDefault();
-          cutoutDrawingRef.current = false;
-          cutoutDraftRef.current = null;
-          setCutoutDraft(null);
+          cancelCutoutDraft();
           return;
         }
         if (transformSessionRef.current) {
@@ -3257,7 +3329,15 @@ export const InfiniteCanvas: React.FC = () => {
           }
         }
         if (resolvedId) {
-          const closedDraft = { ...cur, imageId: resolvedId, closed: true, hoverPt: null };
+          const cleanPts =
+            cutoutMode === 'freehand' ? simplifyCutoutHandles(cur.points, 26) : cur.points;
+          const closedDraft = {
+            ...cur,
+            imageId: resolvedId,
+            points: cleanPts,
+            closed: true,
+            hoverPt: null,
+          };
           cutoutDraftRef.current = closedDraft;
           setCutoutDraft(closedDraft);
         } else {
@@ -3818,18 +3898,21 @@ export const InfiniteCanvas: React.FC = () => {
           }}
         />
 
-        {/* On-Canvas Dedicated Image Cutout High-Contrast Overlay */}
+        {/* On-Canvas Dedicated Image Cutout High-Contrast Overlay + Draggable Vertex Handles */}
         {cutoutDraft && cutoutDraft.points.length > 0 && (
-          <svg
-            className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
-            style={{ zIndex: 918 }}
+          <div
+            className="absolute inset-0 origin-top-left pointer-events-none"
+            style={{
+              zIndex: 918,
+              transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+            }}
           >
-            <g transform={`translate(${viewport.x}, ${viewport.y}) scale(${viewport.zoom})`}>
+            <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
               {cutoutDraft.closed ? (
                 <>
                   <polygon
                     points={cutoutDraft.points.map((p) => `${p[0]},${p[1]}`).join(' ')}
-                    fill="rgba(229, 115, 153, 0.16)"
+                    fill="rgba(229, 115, 153, 0.14)"
                     stroke="#FFFFFF"
                     strokeWidth={3 / viewport.zoom}
                   />
@@ -3880,8 +3963,55 @@ export const InfiniteCanvas: React.FC = () => {
                   )}
                 </>
               )}
-            </g>
-          </svg>
+            </svg>
+
+            {/* Draggable Control Handles when closed — drag any dot to fine-tune your cutout! */}
+            {cutoutDraft.closed &&
+              cutoutDraft.points.map((pt, idx) => (
+                <div
+                  key={idx}
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const onMove = (ev: PointerEvent) => {
+                      const w = screenToWorld(ev.clientX, ev.clientY);
+                      const cur = cutoutDraftRef.current;
+                      if (!cur) return;
+                      const nextPts = [...cur.points];
+                      nextPts[idx] = [w.x, w.y];
+                      const next = { ...cur, points: nextPts };
+                      cutoutDraftRef.current = next;
+                      setCutoutDraft(next);
+                    };
+                    const onUp = () => {
+                      window.removeEventListener('pointermove', onMove);
+                      window.removeEventListener('pointerup', onUp);
+                    };
+                    window.addEventListener('pointermove', onMove);
+                    window.addEventListener('pointerup', onUp);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    const cur = cutoutDraftRef.current;
+                    if (!cur || cur.points.length <= 3) return;
+                    const next = { ...cur, points: cur.points.filter((_, i) => i !== idx) };
+                    cutoutDraftRef.current = next;
+                    setCutoutDraft(next);
+                  }}
+                  className="absolute rounded-full border-2 shadow-md pointer-events-auto cursor-grab active:cursor-grabbing hover:scale-125 transition-transform"
+                  style={{
+                    left: pt[0],
+                    top: pt[1],
+                    width: Math.max(8, 10 / viewport.zoom),
+                    height: Math.max(8, 10 / viewport.zoom),
+                    transform: 'translate(-50%, -50%)',
+                    background: '#FFFFFF',
+                    borderColor: '#FF5C93',
+                  }}
+                  title="Drag to adjust cutout edge • Double-click to remove point"
+                />
+              ))}
+          </div>
         )}
 
         {/* Draggable Symmetry Mirror Ruler Overlay */}
@@ -4074,7 +4204,7 @@ export const InfiniteCanvas: React.FC = () => {
         </div>
       )}
 
-      {/* Floating On-Canvas Cutout Confirm Bar (Extract Sticker / Replace / Redraw) */}
+      {/* Floating On-Canvas Cutout Confirm Bar (Extract Sticker / Update / Replace / Cancel) */}
       {cutoutDraft && (cutoutDraft.closed || (cutoutMode === 'polygon' && cutoutDraft.points.length >= 3)) && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
@@ -4082,35 +4212,33 @@ export const InfiniteCanvas: React.FC = () => {
           style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
         >
           <span className="text-[11px] font-bold px-1" style={{ color: 'var(--accent)' }}>
-            Cutout Ready
+            {cutoutDraft.editingBackup ? 'Adjust Cutout' : 'Cutout Ready'}
           </span>
           <button
             type="button"
-            onClick={() => void commitOnCanvasCutout(false)}
+            onClick={() => void commitOnCanvasCutout(Boolean(cutoutDraft.editingBackup))}
             className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white hover:opacity-90"
             style={{ background: 'var(--accent)' }}
           >
-            Extract Sticker ✦
+            {cutoutDraft.editingBackup ? 'Update Sticker ✦' : 'Extract Sticker ✦'}
           </button>
+          {!cutoutDraft.editingBackup && (
+            <button
+              type="button"
+              onClick={() => void commitOnCanvasCutout(true)}
+              className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              Replace Original
+            </button>
+          )}
           <button
             type="button"
-            onClick={() => void commitOnCanvasCutout(true)}
+            onClick={cancelCutoutDraft}
             className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
             style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
           >
-            Replace Original
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              cutoutDrawingRef.current = false;
-              cutoutDraftRef.current = null;
-              setCutoutDraft(null);
-            }}
-            className="px-2 py-1 rounded-lg text-[10px] font-semibold border hover:opacity-85"
-            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
-          >
-            Redraw
+            {cutoutDraft.editingBackup ? 'Cancel' : 'Redraw'}
           </button>
         </div>
       )}

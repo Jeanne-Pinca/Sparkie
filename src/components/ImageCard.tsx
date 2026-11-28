@@ -63,17 +63,15 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
         }
       >
         <div
-          className={`w-full h-full flex flex-col overflow-hidden rounded-2xl ${
-            showDetails ? 'p-1.5' : ''
+          className={`w-full h-full flex flex-col rounded-2xl ${
+            showDetails ? 'p-1.5 overflow-hidden' : 'overflow-visible'
           }`}
         >
           <div
             className={`relative flex-1 ${
               showDetails
                 ? 'rounded-xl bg-black/5 overflow-hidden'
-                : item.stickerOutline
-                  ? 'rounded-2xl bg-transparent overflow-visible p-2'
-                  : 'rounded-2xl bg-transparent overflow-hidden'
+                : 'rounded-2xl bg-transparent overflow-visible'
             }`}
           >
             <img
@@ -85,7 +83,7 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
                 transform: item.flippedX ? 'scaleX(-1)' : 'none',
                 opacity: item.opacity ?? 1,
                 filter: item.stickerOutline
-                  ? 'drop-shadow(3px 0 0 #FFFFFF) drop-shadow(-3px 0 0 #FFFFFF) drop-shadow(0 3px 0 #FFFFFF) drop-shadow(0 -3px 0 #FFFFFF) drop-shadow(2px 2px 0 #FFFFFF) drop-shadow(-2px 2px 0 #FFFFFF) drop-shadow(2px -2px 0 #FFFFFF) drop-shadow(-2px -2px 0 #FFFFFF) drop-shadow(0 4px 10px rgba(61, 37, 48, 0.16))'
+                  ? 'drop-shadow(3px 0 0 #FFFFFF) drop-shadow(-3px 0 0 #FFFFFF) drop-shadow(0 3px 0 #FFFFFF) drop-shadow(0 -3px 0 #FFFFFF) drop-shadow(2px 2px 0 #FFFFFF) drop-shadow(-2px 2px 0 #FFFFFF) drop-shadow(2px -2px 0 #FFFFFF) drop-shadow(-2px -2px 0 #FFFFFF) drop-shadow(0 6px 14px rgba(61, 37, 48, 0.16))'
                   : undefined,
               }}
             />
@@ -109,14 +107,22 @@ export const ImageCard: React.FC<{ item: ImageItem }> = ({ item }) => {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setTool('cutout');
-                    showToast('Cutout Tool ON — zoom in & trace right over the image! ✦');
+                    if (item.cutoutMeta) {
+                      window.dispatchEvent(new CustomEvent('sparkie-edit-cutout', { detail: item.id }));
+                    } else {
+                      setTool('cutout');
+                      showToast('Cutout Tool ON — zoom in & trace right over the image! ✦');
+                    }
                   }}
                   className="px-2 py-1 rounded-lg text-[10px] font-semibold flex items-center gap-1 bg-black/55 text-white backdrop-blur-sm hover:bg-black/75"
-                  title="On-Canvas Image Cutout & Magic BG Remover"
+                  title={
+                    item.cutoutMeta
+                      ? 'Adjust cutout handles on this sticker'
+                      : 'On-Canvas Image Cutout & Magic BG Remover'
+                  }
                 >
                   <Scissors size={11} />
-                  <span>Cutout</span>
+                  <span>{item.cutoutMeta ? 'Edit Cut' : 'Cutout'}</span>
                 </button>
 
                 <button
