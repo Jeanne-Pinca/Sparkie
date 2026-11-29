@@ -46,6 +46,16 @@ export const FoldersView: React.FC = () => {
   const [editingFolder, setEditingFolder] = useState<StudioFolder | null>(null);
   const [menuOpenBoardId, setMenuOpenBoardId] = useState<string | null>(null);
   const [folderPickerBoardId, setFolderPickerBoardId] = useState<string | null>(null);
+  const [confirmDialog, setConfirmDialog] = useState<{
+    title: string;
+    message: string;
+    confirmLabel: string;
+    onConfirm: () => void;
+  } | null>(null);
+  const [renameDialog, setRenameDialog] = useState<{
+    boardId: string;
+    value: string;
+  } | null>(null);
 
   const safeBoardsList = Array.isArray(boardsList) ? boardsList : [];
   const safeStudioFolders = Array.isArray(studioFolders) ? studioFolders : [];
@@ -73,12 +83,18 @@ export const FoldersView: React.FC = () => {
 
   const handleDeleteFolder = (folderId: string, e?: React.MouseEvent) => {
     e?.stopPropagation();
-    if (window.confirm('Delete this folder? Boards inside will be moved to Unorganized.')) {
-      void deleteStudioFolder(folderId);
-      if (selectedFolderId === folderId) {
-        setSelectedFolderId('all');
-      }
-    }
+    const folderName = safeStudioFolders.find((f) => f.id === folderId)?.name || 'this folder';
+    setConfirmDialog({
+      title: `Delete "${folderName}"?`,
+      message: 'Boards inside will stay safe and move to Unorganized.',
+      confirmLabel: 'Delete Folder',
+      onConfirm: () => {
+        void deleteStudioFolder(folderId);
+        if (selectedFolderId === folderId) {
+          setSelectedFolderId('all');
+        }
+      },
+    });
   };
 
   const handleCreateNewBoard = async () => {
@@ -401,10 +417,7 @@ export const FoldersView: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                const newName = window.prompt('Rename board:', b.name);
-                                if (newName?.trim()) {
-                                  void renameBoardById(b.id, newName.trim());
-                                }
+                                setRenameDialog({ boardId: b.id, value: b.name });
                                 setMenuOpenBoardId(null);
                               }}
                               className="px-2.5 py-1.5 rounded-xl text-xs text-left hover:bg-black/5 flex items-center gap-1.5"
@@ -453,10 +466,15 @@ export const FoldersView: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                if (window.confirm(`Delete board "${b.name}"?`)) {
-                                  void deleteBoardById(b.id);
-                                }
                                 setMenuOpenBoardId(null);
+                                setConfirmDialog({
+                                  title: `Delete "${b.name}"?`,
+                                  message: 'This board and its local sketches will be permanently removed.',
+                                  confirmLabel: 'Delete Board',
+                                  onConfirm: () => {
+                                    void deleteBoardById(b.id);
+                                  },
+                                });
                               }}
                               className="px-2.5 py-1.5 rounded-xl text-xs text-left text-red-500 hover:bg-red-50 flex items-center gap-1.5"
                             >
@@ -548,6 +566,121 @@ export const FoldersView: React.FC = () => {
           void saveStudioFolder(folder);
         }}
       />
+
+      {/* Sparkie-Themed Delete Confirmation Modal */}
+      {confirmDialog && (
+        <div
+          onClick={() => setConfirmDialog(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-[2px] p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-80 rounded-3xl border shadow-2xl p-5 flex flex-col gap-3.5 sparkie-card-pop"
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div className="flex items-start gap-3">
+              <div
+                className="w-9 h-9 rounded-2xl flex items-center justify-center shrink-0"
+                style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#EF4444' }}
+              >
+                <Trash2 size={16} />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold leading-snug break-words" style={{ color: 'var(--text-main)' }}>
+                  {confirmDialog.title}
+                </h3>
+                <p className="text-[11px] leading-relaxed mt-1" style={{ color: 'var(--text-muted)' }}>
+                  {confirmDialog.message}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setConfirmDialog(null)}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold border hover:opacity-85 transition-opacity"
+                style={{
+                  background: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-main)',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  confirmDialog.onConfirm();
+                  setConfirmDialog(null);
+                }}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-white hover:opacity-90 transition-opacity"
+                style={{ background: '#EF4444' }}
+              >
+                {confirmDialog.confirmLabel}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Sparkie-Themed Board Rename Modal */}
+      {renameDialog && (
+        <div
+          onClick={() => setRenameDialog(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/25 backdrop-blur-[2px] p-4"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (renameDialog.value.trim()) {
+                void renameBoardById(renameDialog.boardId, renameDialog.value.trim());
+              }
+              setRenameDialog(null);
+            }}
+            className="w-80 rounded-3xl border shadow-2xl p-5 flex flex-col gap-3.5 sparkie-card-pop"
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <h3 className="text-sm font-bold" style={{ color: 'var(--text-main)' }}>
+              Rename Studio Board
+            </h3>
+            <input
+              type="text"
+              autoFocus
+              value={renameDialog.value}
+              onChange={(e) => setRenameDialog({ ...renameDialog, value: e.target.value })}
+              className="w-full px-3 py-2 rounded-xl border text-xs font-medium outline-none"
+              style={{
+                background: 'var(--bg-canvas)',
+                borderColor: 'var(--accent)',
+                color: 'var(--text-main)',
+              }}
+              placeholder="Board name..."
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRenameDialog(null)}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-semibold border hover:opacity-85"
+                style={{
+                  background: 'var(--bg-canvas)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-main)',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-3.5 py-1.5 rounded-xl text-xs font-bold text-white hover:opacity-90"
+                style={{ background: 'var(--accent)' }}
+              >
+                Save Name
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 };

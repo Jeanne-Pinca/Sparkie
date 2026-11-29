@@ -230,6 +230,7 @@ export const InfiniteCanvas: React.FC = () => {
   const altHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [selectionListOpen, setSelectionListOpen] = useState(false);
+  const [hoveredPreviewStrokeId, setHoveredPreviewStrokeId] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{
     startX: number;
     startY: number;
@@ -4272,6 +4273,24 @@ export const InfiniteCanvas: React.FC = () => {
                 }}
                 title="Drag to move selected strokes • Del/Backspace to delete"
               />
+              {/* Live Canvas Highlight Halo when hovering a stroke in the Selection Preview Popover */}
+              {hoveredPreviewStrokeId && (() => {
+                const hSt = strokes.find((s) => s.id === hoveredPreviewStrokeId);
+                if (!hSt || hSt.points.length < 2) return null;
+                return (
+                  <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+                    <polyline
+                      points={hSt.points.map(([px, py]) => `${px},${py}`).join(' ')}
+                      fill="none"
+                      stroke="#FF5C93"
+                      strokeWidth={Math.max(4 / viewport.zoom, hSt.size * 0.45)}
+                      strokeOpacity={0.55}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                );
+              })()}
             </div>
           );
         })()}
@@ -4552,11 +4571,11 @@ export const InfiniteCanvas: React.FC = () => {
           const selStrokes = strokes.filter((st) => selectedStrokeIds.includes(st.id));
           const renderStrokeMiniSvg = (st: StrokeItem) => {
             if (st.points.length < 2) {
+              const r = Math.max(2, Math.min(8, st.size * 0.15));
               return (
-                <span
-                  className="w-2.5 h-2.5 rounded-full inline-block"
-                  style={{ background: st.color }}
-                />
+                <svg width="36" height="24" viewBox="0 0 36 24" className="shrink-0">
+                  <circle cx="18" cy="12" r={r} fill={st.color} opacity={st.opacity ?? 1} />
+                </svg>
               );
             }
             let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -4566,25 +4585,49 @@ export const InfiniteCanvas: React.FC = () => {
               if (y < minY) minY = y;
               if (y > maxY) maxY = y;
             }
-            const w = Math.max(1, maxX - minX);
-            const h = Math.max(1, maxY - minY);
-            const step = Math.max(1, Math.floor(st.points.length / 24));
+            const padWorld = Math.max(4, st.size * 0.5);
+            const bw = Math.max(1, maxX - minX + padWorld * 2);
+            const bh = Math.max(1, maxY - minY + padWorld * 2);
+            // Uniform aspect-preserving scale so the stroke shape is 100% faithful!
+            const scale = Math.min(30 / bw, 18 / bh);
+            const offX = (36 - (maxX - minX) * scale) / 2;
+            const offY = (24 - (maxY - minY) * scale) / 2;
+            const step = Math.max(1, Math.floor(st.points.length / 40));
             const pts: string[] = [];
             for (let i = 0; i < st.points.length; i += step) {
-              const nx = 3 + ((st.points[i][0] - minX) / w) * 26;
-              const ny = 3 + ((st.points[i][1] - minY) / h) * 18;
+              const nx = offX + (st.points[i][0] - minX) * scale;
+              const ny = offY + (st.points[i][1] - minY) * scale;
               pts.push(`${nx.toFixed(1)},${ny.toFixed(1)}`);
             }
+            const last = st.points[st.points.length - 1];
+            pts.push(`${(offX + (last[0] - minX) * scale).toFixed(1)},${(offY + (last[1] - minY) * scale).toFixed(1)}`);
+
+            const isSoft = st.brush === 'soft';
+            const isHi = st.brush === 'highlighter';
+            const sw = Math.max(
+              isSoft ? 3 : 1.1,
+              Math.min(11, st.size * scale * (isHi ? 2.2 : isSoft ? 1.15 : 1))
+            );
+            const blurId = `sb-${st.id.replace(/[^a-zA-Z0-9]/g, '')}`;
             return (
-              <svg width="32" height="24" viewBox="0 0 32 24" className="shrink-0">
+              <svg width="36" height="24" viewBox="0 0 36 24" className="shrink-0 overflow-hidden">
+                {isSoft && (
+                  <defs>
+                    <filter id={blurId} x="-40%" y="-40%" width="180%" height="180%">
+                      <feGaussianBlur stdDeviation={Math.max(1.2, (1 - (st.hardness ?? 0.4)) * 2.8)} />
+                    </filter>
+                  </defs>
+                )}
                 <polyline
                   points={pts.join(' ')}
                   fill="none"
                   stroke={st.color}
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
+                  strokeWidth={sw}
+                  strokeOpacity={(st.opacity ?? 1) * (isHi ? 0.35 : isSoft ? 0.72 : 1)}
+                  strokeLinecap={isHi ? 'butt' : 'round'}
                   strokeLinejoin="round"
-                  strokeDasharray={st.brush === 'dotted' ? '2 2.5' : undefined}
+                  strokeDasharray={st.brush === 'dotted' ? `${Math.max(1, sw)} ${Math.max(2, sw * 1.8)}` : undefined}
+                  filter={isSoft ? `url(#${blurId})` : undefined}
                 />
               </svg>
             );
@@ -4780,12 +4823,17 @@ export const InfiniteCanvas: React.FC = () => {
                       {selStrokes.map((st, idx) => (
                         <div
                           key={st.id}
-                          className="flex items-center justify-between gap-2 px-2 py-1 rounded-xl border"
-                          style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                          onMouseEnter={() => setHoveredPreviewStrokeId(st.id)}
+                          onMouseLeave={() => setHoveredPreviewStrokeId(null)}
+                          className="flex items-center justify-between gap-2 px-2 py-1 rounded-xl border transition-colors"
+                          style={{
+                            background: hoveredPreviewStrokeId === st.id ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                            borderColor: hoveredPreviewStrokeId === st.id ? 'var(--accent)' : 'var(--border-subtle)',
+                          }}
                         >
                           <div className="flex items-center gap-2 min-w-0 flex-1">
                             <div
-                              className="w-8 h-6 rounded-md border flex items-center justify-center shrink-0"
+                              className="w-9 h-6 rounded-md border flex items-center justify-center shrink-0 overflow-hidden"
                               style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)' }}
                             >
                               {renderStrokeMiniSvg(st)}
