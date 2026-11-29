@@ -150,7 +150,12 @@ export const InfiniteCanvas: React.FC = () => {
   const setViewport = useCanvasStore((s) => s.setViewport);
   const selectItem = useCanvasStore((s) => s.selectItem);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
+  const selectedStrokeIds = useCanvasStore((s) => s.selectedStrokeIds);
   const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
+  const setSelectedStrokeIds = useCanvasStore((s) => s.setSelectedStrokeIds);
+  const moveStrokes = useCanvasStore((s) => s.moveStrokes);
+  const deleteSelectedStrokes = useCanvasStore((s) => s.deleteSelectedStrokes);
+  const pushHistory = useCanvasStore((s) => s.pushHistory);
   const selectAll = useCanvasStore((s) => s.selectAll);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
   const addImage = useCanvasStore((s) => s.addImage);
@@ -1702,9 +1707,10 @@ export const InfiniteCanvas: React.FC = () => {
           eraseSelection();
           return;
         }
-        if (st.selectedIds.length > 0) {
+        if (st.selectedIds.length > 0 || st.selectedStrokeIds.length > 0) {
           e.preventDefault();
-          deleteSelected();
+          if (st.selectedIds.length > 0) deleteSelected();
+          if (st.selectedStrokeIds.length > 0) deleteSelectedStrokes();
           return;
         }
         // CSP-style Backspace/Delete with nothing selected clears the active sketch layer (Ctrl+Z undoable!)
@@ -2527,7 +2533,41 @@ export const InfiniteCanvas: React.FC = () => {
     }
 
     if (tool === 'select') {
-      if (!e.shiftKey) selectItem(null);
+      // Check if clicking directly on a visible, unlocked sketch stroke!
+      const visibleUnlockedLayerIds = new Set(
+        flattenedRenderTree
+          .filter((r) => r.kind === 'layer' && r.effectiveVisible && !r.effectiveLocked)
+          .map((r) => r.id)
+      );
+      const fallbackId = layers[0]?.id ?? 'layer-1';
+      let hitStroke: StrokeItem | null = null;
+      for (let i = strokes.length - 1; i >= 0; i--) {
+        const st = strokes[i];
+        if (!visibleUnlockedLayerIds.has(st.layerId ?? fallbackId)) continue;
+        if (st.isEraser || st.brush === 'lassoFill') continue;
+        if (hitTestStroke(st, world.x, world.y, 12 / viewport.zoom)) {
+          hitStroke = st;
+          break;
+        }
+      }
+      if (hitStroke) {
+        (document.activeElement as HTMLElement | null)?.blur?.();
+        if (!e.shiftKey) selectItem(null);
+        const cur = useCanvasStore.getState().selectedStrokeIds;
+        if (e.shiftKey) {
+          setSelectedStrokeIds(
+            cur.includes(hitStroke.id) ? cur.filter((id) => id !== hitStroke!.id) : [...cur, hitStroke.id]
+          );
+        } else {
+          setSelectedStrokeIds([hitStroke.id]);
+        }
+        return;
+      }
+
+      if (!e.shiftKey) {
+        selectItem(null);
+        setSelectedStrokeIds([]);
+      }
       setMarquee({ startX: world.x, startY: world.y, currX: world.x, currY: world.y });
       (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
       return;
@@ -2982,8 +3022,32 @@ export const InfiniteCanvas: React.FC = () => {
             it.x < maxX && it.x + it.width > minX && it.y < maxY && it.y + it.height > minY
         )
         .map((it) => it.id);
+
+      const visibleUnlockedLayerIds = new Set(
+        flattenedRenderTree
+          .filter((r) => r.kind === 'layer' && r.effectiveVisible && !r.effectiveLocked)
+          .map((r) => r.id)
+      );
+      const fallbackId = layers[0]?.id ?? 'layer-1';
+      const strokeHits = strokes
+        .filter((st) => {
+          if (!visibleUnlockedLayerIds.has(st.layerId ?? fallbackId)) return false;
+          if (st.isEraser || st.brush === 'lassoFill') return false;
+          if (st.stamp) {
+            return (
+              st.stamp.x < maxX &&
+              st.stamp.x + st.stamp.width > minX &&
+              st.stamp.y < maxY &&
+              st.stamp.y + st.stamp.height > minY
+            );
+          }
+          return st.points.some(([px, py]) => px >= minX && px <= maxX && py >= minY && py <= maxY);
+        })
+        .map((st) => st.id);
+
       (document.activeElement as HTMLElement | null)?.blur?.();
       setSelectedIds(hits);
+      setSelectedStrokeIds(strokeHits);
       return;
     }
 
@@ -4138,6 +4202,78 @@ export const InfiniteCanvas: React.FC = () => {
           }}
         />
 
+        {/* Selected Strokes Bounding Box Overlay (drag to move selected strokes losslessly!) */}
+        {tool === 'select' && selectedStrokeIds.length > 0 && (() => {
+          const selSet = new Set(selectedStrokeIds);
+          let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+          for (const st of strokes) {
+            if (!selSet.has(st.id)) continue;
+            if (st.stamp) {
+              minX = Math.min(minX, st.stamp.x);
+              minY = Math.min(minY, st.stamp.y);
+              maxX = Math.max(maxX, st.stamp.x + st.stamp.width);
+              maxY = Math.max(maxY, st.stamp.y + st.stamp.height);
+            } else {
+              const pad = Math.max(4, st.size * 0.6);
+              for (const [px, py] of st.points) {
+                if (px - pad < minX) minX = px - pad;
+                if (px + pad > maxX) maxX = px + pad;
+                if (py - pad < minY) minY = py - pad;
+                if (py + pad > maxY) maxY = py + pad;
+              }
+            }
+          }
+          if (!Number.isFinite(minX)) return null;
+          return (
+            <div
+              className="absolute inset-0 origin-top-left pointer-events-none"
+              style={{
+                zIndex: 912,
+                transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+              }}
+            >
+              <div
+                onPointerDown={(e) => {
+                  if (e.button !== 0) return;
+                  e.stopPropagation();
+                  e.preventDefault();
+                  let prevWorld = screenToWorld(e.clientX, e.clientY);
+                  let saved = false;
+                  const ids = [...useCanvasStore.getState().selectedStrokeIds];
+                  const onMove = (ev: PointerEvent) => {
+                    const cur = screenToWorld(ev.clientX, ev.clientY);
+                    const dx = cur.x - prevWorld.x;
+                    const dy = cur.y - prevWorld.y;
+                    if (Math.abs(dx) < 0.01 && Math.abs(dy) < 0.01) return;
+                    if (!saved) {
+                      pushHistory();
+                      saved = true;
+                    }
+                    prevWorld = cur;
+                    moveStrokes(ids, dx, dy);
+                  };
+                  const onUp = () => {
+                    window.removeEventListener('pointermove', onMove);
+                    window.removeEventListener('pointerup', onUp);
+                  };
+                  window.addEventListener('pointermove', onMove);
+                  window.addEventListener('pointerup', onUp);
+                }}
+                className="absolute rounded-lg pointer-events-auto cursor-grab active:cursor-grabbing"
+                style={{
+                  left: minX - 4,
+                  top: minY - 4,
+                  width: Math.max(12, maxX - minX + 8),
+                  height: Math.max(12, maxY - minY + 8),
+                  border: `${1.6 / viewport.zoom}px dashed var(--accent)`,
+                  background: 'rgba(229, 115, 153, 0.06)',
+                }}
+                title="Drag to move selected strokes • Del/Backspace to delete"
+              />
+            </div>
+          );
+        })()}
+
         {/* On-Canvas Dedicated Image Cutout — Boolean Lasso Overlay (New / + Add / - Subtract) */}
         {cutoutDraft && (cutoutDraft.region.length > 0 || cutoutDraft.points.length > 0) && (
           <div
@@ -4405,29 +4541,42 @@ export const InfiniteCanvas: React.FC = () => {
         </div>
       )}
 
-      {/* Multi-Select Floating Bar (Delete All button + selection count when 2+ items selected) */}
-      {tool === 'select' && selectedIds.length > 1 && !transformSession && !cutoutDraft && (
+      {/* Multi-Select / Stroke-Select Floating Bar (Delete button + selection count) */}
+      {tool === 'select' &&
+        (selectedIds.length > 1 || selectedStrokeIds.length > 0) &&
+        !transformSession &&
+        !cutoutDraft && (
         <div
           onPointerDown={(e) => e.stopPropagation()}
           className="fixed top-15 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-2 shadow-xl border"
           style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
         >
           <span className="text-[11px] font-bold px-1" style={{ color: 'var(--text-main)' }}>
-            {selectedIds.length} items selected
+            {selectedIds.length > 0 && selectedStrokeIds.length > 0
+              ? `${selectedIds.length} items & ${selectedStrokeIds.length} strokes`
+              : selectedStrokeIds.length > 0
+                ? `${selectedStrokeIds.length} ${selectedStrokeIds.length === 1 ? 'stroke' : 'strokes'} selected`
+                : `${selectedIds.length} items selected`}
           </span>
           <button
             type="button"
-            onClick={() => deleteSelected()}
+            onClick={() => {
+              if (selectedIds.length > 0) deleteSelected();
+              if (selectedStrokeIds.length > 0) deleteSelectedStrokes();
+            }}
             className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white flex items-center gap-1 hover:opacity-90"
             style={{ background: 'var(--accent)' }}
-            title="Delete selected items (Del / Backspace)"
+            title="Delete selected (Del / Backspace)"
           >
             <Trash2 size={11} />
             <span>Delete</span>
           </button>
           <button
             type="button"
-            onClick={() => setSelectedIds([])}
+            onClick={() => {
+              setSelectedIds([]);
+              setSelectedStrokeIds([]);
+            }}
             className="p-1 rounded-lg hover:opacity-75"
             style={{ color: 'var(--text-muted)' }}
             title="Clear selection"

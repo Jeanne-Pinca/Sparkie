@@ -117,6 +117,7 @@ interface CanvasState {
   past: HistorySnapshot[];
   future: HistorySnapshot[];
   selectedIds: string[];
+  selectedStrokeIds: string[];
   deletingIds: string[];
   tool: ToolType;
   brushColor: string;
@@ -414,6 +415,9 @@ interface CanvasState {
   mergeSketchLayerDown: (layerId: string) => void;
   addStroke: (stroke: StrokeItem) => void;
   deleteStroke: (id: string) => void;
+  setSelectedStrokeIds: (ids: string[]) => void;
+  moveStrokes: (ids: string[], dx: number, dy: number) => void;
+  deleteSelectedStrokes: () => void;
   clearStrokes: () => void;
   clearBoard: () => void;
   resetViewport: () => void;
@@ -705,6 +709,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   past: [],
   future: [],
   selectedIds: [],
+  selectedStrokeIds: [],
   deletingIds: [],
   tool: 'select',
   brushColor: '#3D2530',
@@ -1207,6 +1212,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       past: past.slice(0, -1),
       future: [{ items, strokes, layers, folders }, ...get().future].slice(0, MAX_HISTORY),
       selectedIds: [],
+  selectedStrokeIds: [],
   deletingIds: [],
     });
     scheduleSave(get);
@@ -1224,6 +1230,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       past: [...get().past, { items, strokes, layers, folders }].slice(-MAX_HISTORY),
       future: future.slice(1),
       selectedIds: [],
+  selectedStrokeIds: [],
   deletingIds: [],
     });
     scheduleSave(get);
@@ -2982,7 +2989,40 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
 
   deleteStroke: (id) => {
     get().pushHistory();
-    set((s) => ({ strokes: s.strokes.filter((st) => st.id !== id) }));
+    set((s) => ({
+      strokes: s.strokes.filter((st) => st.id !== id),
+      selectedStrokeIds: s.selectedStrokeIds.filter((sid) => sid !== id),
+    }));
+    scheduleSave(get);
+  },
+
+  setSelectedStrokeIds: (selectedStrokeIds) => set({ selectedStrokeIds }),
+
+  moveStrokes: (ids, dx, dy) => {
+    if (ids.length === 0 || (dx === 0 && dy === 0)) return;
+    const idSet = new Set(ids);
+    set((s) => ({
+      strokes: s.strokes.map((st) => {
+        if (!idSet.has(st.id)) return st;
+        return {
+          ...st,
+          points: st.points.map(([x, y, p]) => [x + dx, y + dy, p] as [number, number, number]),
+          stamp: st.stamp ? { ...st.stamp, x: st.stamp.x + dx, y: st.stamp.y + dy } : undefined,
+        };
+      }),
+    }));
+    scheduleSave(get);
+  },
+
+  deleteSelectedStrokes: () => {
+    const ids = get().selectedStrokeIds;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    get().pushHistory();
+    set((s) => ({
+      strokes: s.strokes.filter((st) => !idSet.has(st.id)),
+      selectedStrokeIds: [],
+    }));
     scheduleSave(get);
   },
 
@@ -3003,6 +3043,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       activeLayerId: 'layer-1',
       selectedLayerKeys: [nodeKey('layer', 'layer-1')],
       selectedIds: [],
+  selectedStrokeIds: [],
   deletingIds: [],
       viewport: { x: 0, y: 0, zoom: 1 },
     });
