@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eraser, Minus, PaintBucket, Plus, SquareDashed, Trash2, X } from 'lucide-react';
+import { ChevronDown, Eraser, Minus, PaintBucket, Plus, SquareDashed, Trash2, X } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { FrameCard } from './FrameCard';
 import { ImageCard } from './ImageCard';
@@ -157,6 +157,7 @@ export const InfiniteCanvas: React.FC = () => {
   const deleteSelectedStrokes = useCanvasStore((s) => s.deleteSelectedStrokes);
   const pushHistory = useCanvasStore((s) => s.pushHistory);
   const selectAll = useCanvasStore((s) => s.selectAll);
+  const deleteItem = useCanvasStore((s) => s.deleteItem);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
   const addImage = useCanvasStore((s) => s.addImage);
   const updateItem = useCanvasStore((s) => s.updateItem);
@@ -228,6 +229,7 @@ export const InfiniteCanvas: React.FC = () => {
   const ctrlShiftCleanRef = useRef(false);
   const altHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
+  const [selectionListOpen, setSelectionListOpen] = useState(false);
   const [marquee, setMarquee] = useState<{
     startX: number;
     startY: number;
@@ -4541,50 +4543,294 @@ export const InfiniteCanvas: React.FC = () => {
         </div>
       )}
 
-      {/* Multi-Select / Stroke-Select Floating Bar (Delete button + selection count) */}
+      {/* Multi-Select / Stroke-Select Floating Bar + Expandable Visual Preview List */}
       {tool === 'select' &&
         (selectedIds.length > 1 || selectedStrokeIds.length > 0) &&
         !transformSession &&
-        !cutoutDraft && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          className="fixed top-15 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-2 shadow-xl border"
-          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-        >
-          <span className="text-[11px] font-bold px-1" style={{ color: 'var(--text-main)' }}>
-            {selectedIds.length > 0 && selectedStrokeIds.length > 0
-              ? `${selectedIds.length} items & ${selectedStrokeIds.length} strokes`
-              : selectedStrokeIds.length > 0
-                ? `${selectedStrokeIds.length} ${selectedStrokeIds.length === 1 ? 'stroke' : 'strokes'} selected`
-                : `${selectedIds.length} items selected`}
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              if (selectedIds.length > 0) deleteSelected();
-              if (selectedStrokeIds.length > 0) deleteSelectedStrokes();
-            }}
-            className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white flex items-center gap-1 hover:opacity-90"
-            style={{ background: 'var(--accent)' }}
-            title="Delete selected (Del / Backspace)"
-          >
-            <Trash2 size={11} />
-            <span>Delete</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setSelectedIds([]);
-              setSelectedStrokeIds([]);
-            }}
-            className="p-1 rounded-lg hover:opacity-75"
-            style={{ color: 'var(--text-muted)' }}
-            title="Clear selection"
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
+        !cutoutDraft && (() => {
+          const selItems = items.filter((it) => selectedIds.includes(it.id));
+          const selStrokes = strokes.filter((st) => selectedStrokeIds.includes(st.id));
+          const renderStrokeMiniSvg = (st: StrokeItem) => {
+            if (st.points.length < 2) {
+              return (
+                <span
+                  className="w-2.5 h-2.5 rounded-full inline-block"
+                  style={{ background: st.color }}
+                />
+              );
+            }
+            let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+            for (const [x, y] of st.points) {
+              if (x < minX) minX = x;
+              if (x > maxX) maxX = x;
+              if (y < minY) minY = y;
+              if (y > maxY) maxY = y;
+            }
+            const w = Math.max(1, maxX - minX);
+            const h = Math.max(1, maxY - minY);
+            const step = Math.max(1, Math.floor(st.points.length / 24));
+            const pts: string[] = [];
+            for (let i = 0; i < st.points.length; i += step) {
+              const nx = 3 + ((st.points[i][0] - minX) / w) * 26;
+              const ny = 3 + ((st.points[i][1] - minY) / h) * 18;
+              pts.push(`${nx.toFixed(1)},${ny.toFixed(1)}`);
+            }
+            return (
+              <svg width="32" height="24" viewBox="0 0 32 24" className="shrink-0">
+                <polyline
+                  points={pts.join(' ')}
+                  fill="none"
+                  stroke={st.color}
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  strokeDasharray={st.brush === 'dotted' ? '2 2.5' : undefined}
+                />
+              </svg>
+            );
+          };
+
+          return (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="fixed top-15 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-1.5"
+            >
+              <div
+                className="glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-2 shadow-xl border"
+                style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelectionListOpen((v) => !v)}
+                  className="text-[11px] font-bold px-1.5 py-0.5 rounded-lg flex items-center gap-1 hover:bg-black/5 transition-colors"
+                  style={{ color: 'var(--text-main)' }}
+                  title="Click to preview & choose which items/strokes to keep or delete"
+                >
+                  <span>
+                    {selItems.length > 0 && selStrokes.length > 0
+                      ? `${selItems.length} items & ${selStrokes.length} strokes`
+                      : selStrokes.length > 0
+                        ? `${selStrokes.length} ${selStrokes.length === 1 ? 'stroke' : 'strokes'} selected`
+                        : `${selItems.length} items selected`}
+                  </span>
+                  <ChevronDown
+                    size={12}
+                    className={`transition-transform ${selectionListOpen ? 'rotate-180' : ''}`}
+                    style={{ color: 'var(--accent)' }}
+                  />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedIds.length > 0) deleteSelected();
+                    if (selectedStrokeIds.length > 0) deleteSelectedStrokes();
+                    setSelectionListOpen(false);
+                  }}
+                  className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white flex items-center gap-1 hover:opacity-90"
+                  style={{ background: 'var(--accent)' }}
+                  title="Delete selected (Del / Backspace)"
+                >
+                  <Trash2 size={11} />
+                  <span>Delete</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedIds([]);
+                    setSelectedStrokeIds([]);
+                    setSelectionListOpen(false);
+                  }}
+                  className="p-1 rounded-lg hover:opacity-75"
+                  style={{ color: 'var(--text-muted)' }}
+                  title="Clear selection"
+                >
+                  <X size={13} />
+                </button>
+              </div>
+
+              {/* Expandable Selection Preview Popover */}
+              {selectionListOpen && (
+                <div
+                  onWheel={(e) => e.stopPropagation()}
+                  className="w-72 max-h-72 rounded-2xl border shadow-2xl p-2 flex flex-col gap-1.5 overflow-y-auto"
+                  style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  {selItems.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between px-1">
+                        <span className="text-[9px] font-bold uppercase tracking-wider opacity-60">
+                          Board Items ({selItems.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedIds([])}
+                          className="text-[9.5px] font-semibold hover:underline"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          Keep all items
+                        </button>
+                      </div>
+                      {selItems.map((it) => (
+                        <div
+                          key={it.id}
+                          className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl border"
+                          style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            {/* Visual Thumbnail Preview */}
+                            <div
+                              className="w-8 h-6 rounded-md border overflow-hidden flex items-center justify-center shrink-0"
+                              style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)' }}
+                            >
+                              {it.type === 'image' && (
+                                <img src={it.src} alt="" className="w-full h-full object-cover" />
+                              )}
+                              {it.type === 'note' && (
+                                <span
+                                  className="w-full h-full flex items-center justify-center text-[9px] font-bold"
+                                  style={{ background: it.bgColor || '#FFF0F5', color: '#3D2530' }}
+                                >
+                                  Note
+                                </span>
+                              )}
+                              {it.type === 'text' && (
+                                <span
+                                  className="text-[11px] font-bold"
+                                  style={{ color: it.color, fontFamily: it.fontFamily || undefined }}
+                                >
+                                  Aa
+                                </span>
+                              )}
+                              {it.type === 'palette' && (
+                                <div className="w-full h-full flex">
+                                  {it.swatches.slice(0, 5).map((sw) => (
+                                    <span key={sw.id} className="flex-1 h-full" style={{ background: sw.hex }} />
+                                  ))}
+                                </div>
+                              )}
+                              {it.type === 'swatch' && (
+                                <span className="w-full h-full" style={{ background: it.hex }} />
+                              )}
+                              {it.type === 'frame' && (
+                                <span
+                                  className="w-5 h-3.5 rounded-[2px] border"
+                                  style={{ background: it.bgColor === 'transparent' ? 'transparent' : it.bgColor, borderColor: 'var(--accent)' }}
+                                />
+                              )}
+                            </div>
+
+                            <div className="min-w-0 flex-1 leading-tight">
+                              <div className="text-[11px] font-semibold truncate" style={{ color: 'var(--text-main)' }}>
+                                {it.type === 'image'
+                                  ? it.name
+                                  : it.type === 'note'
+                                    ? it.title || 'Sticky Note'
+                                    : it.type === 'text'
+                                      ? it.content.trim() || 'Empty Text'
+                                      : it.type === 'palette'
+                                        ? it.title
+                                        : it.type === 'swatch'
+                                          ? it.label || it.hex
+                                          : it.title}
+                              </div>
+                              <div className="text-[9px] capitalize opacity-55">{it.type}</div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedIds(selectedIds.filter((id) => id !== it.id))}
+                              className="px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold border hover:opacity-80"
+                              style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                              title="Unselect (keep on board)"
+                            >
+                              Keep
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteItem(it.id)}
+                              className="p-1 rounded-md hover:text-red-500 transition-colors"
+                              style={{ color: 'var(--text-muted)' }}
+                              title="Delete this item now"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {selStrokes.length > 0 && (
+                    <div className="flex flex-col gap-1">
+                      <div className="flex items-center justify-between px-1 pt-0.5">
+                        <span className="text-[9px] font-bold uppercase tracking-wider opacity-60">
+                          Strokes ({selStrokes.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedStrokeIds([])}
+                          className="text-[9.5px] font-semibold hover:underline"
+                          style={{ color: 'var(--accent)' }}
+                        >
+                          Keep all strokes
+                        </button>
+                      </div>
+                      {selStrokes.map((st, idx) => (
+                        <div
+                          key={st.id}
+                          className="flex items-center justify-between gap-2 px-2 py-1 rounded-xl border"
+                          style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <div
+                              className="w-8 h-6 rounded-md border flex items-center justify-center shrink-0"
+                              style={{ borderColor: 'var(--border-subtle)', background: 'var(--bg-surface)' }}
+                            >
+                              {renderStrokeMiniSvg(st)}
+                            </div>
+                            <div className="min-w-0 flex-1 leading-tight">
+                              <div className="text-[10.5px] font-semibold truncate capitalize" style={{ color: 'var(--text-main)' }}>
+                                {st.brush} stroke #{idx + 1}
+                              </div>
+                              <div className="text-[9px] font-mono opacity-55">
+                                {Math.round(st.size)}px • {st.color}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setSelectedStrokeIds(selectedStrokeIds.filter((id) => id !== st.id))
+                              }
+                              className="px-1.5 py-0.5 rounded-md text-[9.5px] font-semibold border hover:opacity-80"
+                              style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                              title="Unselect (keep stroke)"
+                            >
+                              Keep
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteStroke(st.id)}
+                              className="p-1 rounded-md hover:text-red-500 transition-colors"
+                              style={{ color: 'var(--text-muted)' }}
+                              title="Delete this stroke now"
+                            >
+                              <Trash2 size={11} />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })()}
 
       {/* Floating On-Canvas Cutout Lasso Bar (New / + Add / - Sub + Undo + Extract Sticker) */}
       {cutoutDraft && (cutoutDraft.region.length > 0 || (cutoutMode === 'polygon' && cutoutDraft.points.length >= 3)) && (
