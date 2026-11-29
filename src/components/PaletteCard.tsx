@@ -16,8 +16,14 @@ interface SwatchDragState {
 
 const POP_OUT_THRESHOLD_PX = 24;
 
-/** Builds a cute stretchy metaball/taffy SVG path between anchor A (palette edge) and B (swatch) */
-function buildGooeyBridgePath(ax: number, ay: number, bx: number, by: number, maxStretch = 165): string | null {
+/** Builds a squishy, organic metaball/taffy SVG bridge that curves & bends with mouse Y motion */
+function buildGooeyBridgePath(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  maxStretch = 180
+): string | null {
   const dx = bx - ax;
   const dy = by - ay;
   const dist = Math.hypot(dx, dy);
@@ -25,11 +31,14 @@ function buildGooeyBridgePath(ax: number, ay: number, bx: number, by: number, ma
   const nx = -dy / dist;
   const ny = dx / dist;
   const stretch = Math.min(1, dist / maxStretch);
-  const rA = 18 * (1 - stretch * 0.35);
-  const rB = 14 * (1 - stretch * 0.35);
+  const rA = 20 * (1 - stretch * 0.3);
+  const rB = 15 * (1 - stretch * 0.35);
+
+  // Add organic Y-axis bend & gentle gravity/elastic sag so the taffy curves fluidly instead of looking stiff!
+  const bendY = Math.max(-28, Math.min(28, dy * 0.24)) + Math.min(10, dist * 0.06);
   const mx = (ax + bx) * 0.5;
-  const my = (ay + by) * 0.5;
-  const pinch = Math.max(2.2, 11 * (1 - stretch * 0.82));
+  const my = (ay + by) * 0.5 + bendY;
+  const pinch = Math.max(2.2, 11.5 * (1 - stretch * 0.84));
 
   const a1x = ax + nx * rA, a1y = ay + ny * rA;
   const a2x = ax - nx * rA, a2y = ay - ny * rA;
@@ -38,7 +47,18 @@ function buildGooeyBridgePath(ax: number, ay: number, bx: number, by: number, ma
   const m1x = mx + nx * pinch, m1y = my + ny * pinch;
   const m2x = mx - nx * pinch, m2y = my - ny * pinch;
 
-  return `M ${a1x} ${a1y} Q ${m1x} ${m1y} ${b1x} ${b1y} L ${b2x} ${b2y} Q ${m2x} ${m2y} ${a2x} ${a2y} Z`;
+  // Smooth cubic curves with tangents angled out from the palette edge for a juicy liquid pull
+  const c1x = ax + dx * 0.25;
+  const c2x = ax + dx * 0.75;
+  return [
+    `M ${a1x} ${a1y}`,
+    `C ${c1x} ${a1y}, ${m1x - dx * 0.12} ${m1y}, ${m1x} ${m1y}`,
+    `C ${m1x + dx * 0.12} ${m1y}, ${c2x} ${b1y}, ${b1x} ${b1y}`,
+    `L ${b2x} ${b2y}`,
+    `C ${c2x} ${b2y}, ${m2x + dx * 0.12} ${m2y}, ${m2x} ${m2y}`,
+    `C ${m2x - dx * 0.12} ${m2y}, ${c1x} ${a2y}, ${a2x} ${a2y}`,
+    'Z',
+  ].join(' ');
 }
 
 export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
@@ -432,8 +452,11 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
         const localX = dockPullState.worldX - item.x;
         const localY = dockPullState.worldY - item.y;
         const edgeX = Math.max(0, Math.min(item.width, localX));
-        const edgeY = Math.max(0, Math.min(item.height, localY));
-        const d = buildGooeyBridgePath(edgeX, edgeY, localX, localY, 150);
+        // Anchor on the exact target insertion slot Y, gliding softly toward the swatch's Y for organic flex!
+        const slotIdx = dockInsertIndex ?? item.swatches.length;
+        const slotY = Math.max(32, Math.min(item.height - 20, 66 + slotIdx * 44));
+        const edgeY = slotY * 0.65 + Math.max(16, Math.min(item.height - 16, localY)) * 0.35;
+        const d = buildGooeyBridgePath(edgeX, edgeY, localX, localY, 175);
         if (!d) return null;
         return (
           <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-40">
@@ -449,9 +472,13 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
             {(() => {
               const rect = cardBodyRef.current?.getBoundingClientRect();
               if (!rect) return null;
+              const rowRect = rowRefs.current[dragUI.index]?.getBoundingClientRect();
+              const rowCenterY = rowRect ? rowRect.top + rowRect.height / 2 : rect.top + rect.height / 2;
               const edgeX = Math.max(rect.left, Math.min(rect.right, dragUI.clientX));
-              const edgeY = Math.max(rect.top, Math.min(rect.bottom, dragUI.clientY));
-              const d = buildGooeyBridgePath(edgeX, edgeY, dragUI.clientX, dragUI.clientY, 165);
+              // Blend row origin Y with cursor Y so moving up/down bends & swings the blob fluidly!
+              const clampedCursorY = Math.max(rect.top + 16, Math.min(rect.bottom - 16, dragUI.clientY));
+              const edgeY = rowCenterY * 0.62 + clampedCursorY * 0.38;
+              const d = buildGooeyBridgePath(edgeX, edgeY, dragUI.clientX, dragUI.clientY, 185);
               if (!d) return null;
               return (
                 <svg className="fixed inset-0 w-screen h-screen pointer-events-none z-40">
@@ -460,10 +487,16 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
               );
             })()}
             <div
-              className="fixed z-50 pointer-events-none w-24 h-32 rounded-2xl overflow-hidden shadow-2xl border flex flex-col"
+              className="fixed z-50 pointer-events-none w-24 h-32 rounded-2xl overflow-hidden shadow-2xl border flex flex-col transition-transform duration-75"
               style={{
                 left: dragUI.clientX - 48,
                 top: dragUI.clientY - 64,
+                transform: (() => {
+                  const rowRect = rowRefs.current[dragUI.index]?.getBoundingClientRect();
+                  const originY = rowRect ? rowRect.top + rowRect.height / 2 : dragUI.clientY;
+                  const tilt = Math.max(-10, Math.min(10, (dragUI.clientY - originY) * 0.08));
+                  return `rotate(${tilt.toFixed(1)}deg)`;
+                })(),
                 background: 'var(--bg-surface)',
                 borderColor: 'var(--accent)',
               }}
