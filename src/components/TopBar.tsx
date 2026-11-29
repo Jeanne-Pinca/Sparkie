@@ -109,31 +109,42 @@ export const TopBar: React.FC = () => {
 
   // Global keyboard shortcuts: Ctrl+Z (Undo), Ctrl+Y / Ctrl+Shift+Z (Redo), Ctrl+Shift+A (Pin), G (Grayscale)
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement;
-      const inInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA';
+    const isEditableTextTarget = (el: HTMLElement | null) => {
+      if (!el) return false;
+      if (el.tagName === 'TEXTAREA' || el.isContentEditable) return true;
+      if (el.tagName === 'INPUT') {
+        const type = ((el as HTMLInputElement).type || 'text').toLowerCase();
+        return !['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'file'].includes(type);
+      }
+      return false;
+    };
 
-      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'a') {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inText = isEditableTextTarget(target);
+
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyA') {
         e.preventDefault();
         void handleTogglePin();
         return;
       }
 
-      if (!inInput && (e.ctrlKey || e.metaKey)) {
-        const key = e.key.toLowerCase();
-        if (key === 'z' && !e.shiftKey) {
+      if (!inText && (e.ctrlKey || e.metaKey)) {
+        // Respect cutout-session undo if InfiniteCanvas already handled Ctrl+Z
+        if (e.defaultPrevented) return;
+        if (e.code === 'KeyZ' && !e.shiftKey) {
           e.preventDefault();
           undo();
           return;
         }
-        if (key === 'y' || (key === 'z' && e.shiftKey)) {
+        if (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey)) {
           e.preventDefault();
           redo();
           return;
         }
       }
 
-      if (!inInput && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'g') {
+      if (!inText && !e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyG') {
         toggleGrayscale();
       }
     };

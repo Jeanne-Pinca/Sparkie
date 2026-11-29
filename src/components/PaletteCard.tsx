@@ -31,6 +31,13 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
 
   const [dragUI, setDragUI] = useState<SwatchDragState | null>(null);
 
+  // Staggered cascade animation ONLY for freshly extracted/created palettes
+  const isFreshPaletteRef = useRef<boolean | null>(null);
+  if (isFreshPaletteRef.current === null) {
+    const tsMatch = item.id.match(/(\d{13})/);
+    isFreshPaletteRef.current = tsMatch ? Math.abs(Date.now() - Number(tsMatch[1])) < 1400 : false;
+  }
+
   const isDockTarget = dockTargetPaletteId === item.id;
 
   const copyHex = (hex: string) => {
@@ -274,11 +281,14 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
                         if (t.closest('button, input, label')) return;
                         startSwatchDrag(e, sw, idx);
                       }}
-                      className="group flex items-center justify-between gap-1.5 p-1.5 rounded-xl border transition-all touch-none cursor-grab active:cursor-grabbing"
+                      className={`group flex items-center justify-between gap-1.5 p-1.5 rounded-xl border transition-all touch-none cursor-grab active:cursor-grabbing ${
+                        isFreshPaletteRef.current ? 'sparkie-swatch-cascade' : ''
+                      }`}
                       style={{
                         borderColor: isDraggingThis ? 'var(--accent)' : 'var(--border-subtle)',
                         background: isDraggingThis ? 'var(--accent-soft)' : 'transparent',
                         opacity: isDraggingThis && dragUI?.poppedOut ? 0.35 : 1,
+                        animationDelay: isFreshPaletteRef.current ? `${idx * 50}ms` : undefined,
                       }}
                     >
                       <div className="flex items-center gap-1.5 min-w-0 flex-1">

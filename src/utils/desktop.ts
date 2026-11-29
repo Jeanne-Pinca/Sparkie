@@ -113,6 +113,41 @@ export async function fetchImageDataUrlNative(url: string): Promise<string | nul
   }
 }
 
+let cachedSystemFonts: string[] | null = null;
+
+/** Enumerates font families installed on the user's PC (Tauri native on desktop, Local Font Access API on web). */
+export async function listSystemFontsNative(): Promise<string[]> {
+  if (cachedSystemFonts) return cachedSystemFonts;
+  try {
+    if (isTauriRuntime()) {
+      const { invoke } = await import('@tauri-apps/api/core');
+      const fonts = await invoke<string[]>('list_system_fonts');
+      if (Array.isArray(fonts) && fonts.length > 0) {
+        cachedSystemFonts = fonts;
+        return fonts;
+      }
+    }
+    const win = window as unknown as {
+      queryLocalFonts?: () => Promise<Array<{ family: string }>>;
+    };
+    if (win.queryLocalFonts) {
+      const list = await win.queryLocalFonts();
+      const set = new Set<string>();
+      for (const f of list) {
+        if (f.family) set.add(f.family);
+      }
+      const sorted = Array.from(set).sort((a, b) => a.localeCompare(b));
+      if (sorted.length > 0) {
+        cachedSystemFonts = sorted;
+        return sorted;
+      }
+    }
+  } catch {
+    // Graceful fallback to curated fonts
+  }
+  return [];
+}
+
 export async function minimizeMainWindow(): Promise<void> {
   if (!isTauriRuntime()) return;
   const { getCurrentWindow } = await import('@tauri-apps/api/window');

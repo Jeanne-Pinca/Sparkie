@@ -52,6 +52,11 @@ export interface SparkieBrushPreset {
   spacing?: number;
   startTaper?: number;
   endTaper?: number;
+  /** Dotted brush shape & scatter parameters */
+  dottedShape?: DottedShape;
+  dottedScatter?: number;
+  dottedSizeJitter?: number;
+  dottedOpacityJitter?: number;
   sizeDynamics?: BrushDynamicsConfig;
   opacityDynamics?: BrushDynamicsConfig;
   densityDynamics?: BrushDynamicsConfig;
@@ -67,6 +72,16 @@ export type LiquifyMode = 'push' | 'expand' | 'pinch';
 export type SymmetryAxis = 'off' | 'vertical' | 'horizontal';
 
 export type CutoutMode = 'freehand' | 'polygon' | 'magicBg';
+
+export type DottedShape = 'circle' | 'square' | 'diamond' | 'star' | 'heart';
+
+export type BrushCursorStyle =
+  | 'circle'
+  | 'circleDot'
+  | 'circleCross'
+  | 'toolIcon'
+  | 'crosshair'
+  | 'arrow';
 
 export type ToolType =
   | 'select'
@@ -270,6 +285,7 @@ export interface TextItem extends BaseCanvasItem {
   type: 'text';
   content: string;
   fontSize: number;
+  fontFamily?: string;
   color: string;
   bold?: boolean;
 }
@@ -319,6 +335,11 @@ export interface StrokeItem {
   spacing?: number;
   startTaper?: number;
   endTaper?: number;
+  /** Dotted brush shape & scatter parameters */
+  dottedShape?: DottedShape;
+  dottedScatter?: number;
+  dottedSizeJitter?: number;
+  dottedOpacityJitter?: number;
   /** Immutable snapshot of dynamics active when stroke was created (prevents past strokes from mutating!) */
   dynamicsSnapshot?: {
     curve: [number, number, number, number];

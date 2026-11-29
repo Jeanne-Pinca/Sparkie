@@ -970,6 +970,50 @@ async fn fetch_image_data_url(url: String) -> Result<String, String> {
     .map_err(|e| e.to_string())?
 }
 
+static SYSTEM_FONTS_CACHE: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+
+#[tauri::command]
+async fn list_system_fonts() -> Result<Vec<String>, String> {
+    if let Some(cached) = SYSTEM_FONTS_CACHE.get() {
+        return Ok(cached.clone());
+    }
+    let fonts = tauri::async_runtime::spawn_blocking(|| -> Vec<String> {
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            let mut cmd = std::process::Command::new("powershell");
+            cmd.args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families | ForEach-Object { $_.Name }",
+            ]);
+            cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+            if let Ok(output) = cmd.output() {
+                if output.status.success() {
+                    let stdout = String::from_utf8_lossy(&output.stdout);
+                    let mut set = std::collections::BTreeSet::new();
+                    for line in stdout.lines() {
+                        let name = line.trim();
+                        if !name.is_empty() && !name.starts_with('@') {
+                            set.insert(name.to_string());
+                        }
+                    }
+                    return set.into_iter().collect();
+                }
+            }
+        }
+        Vec::new()
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+
+    if !fonts.is_empty() {
+        let _ = SYSTEM_FONTS_CACHE.set(fonts.clone());
+    }
+    Ok(fonts)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -1005,7 +1049,8 @@ pub fn run() {
             pick_open_sparkie_path,
             write_sparkie_file,
             read_sparkie_file,
-            fetch_image_data_url
+            fetch_image_data_url,
+            list_system_fonts
         ])
         .run(tauri::generate_context!())
         .expect("error while running Sparkie");

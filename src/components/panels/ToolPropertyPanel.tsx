@@ -115,6 +115,13 @@ export const ToolPropertyPanel: React.FC = () => {
   const liquifySize = useCanvasStore((s) => s.liquifySize);
   const liquifyStrength = useCanvasStore((s) => s.liquifyStrength);
   const liquifyOpacity = useCanvasStore((s) => s.liquifyOpacity);
+  const liquifyUsePressure = useCanvasStore((s) => s.liquifyUsePressure);
+  const liquifyPressureCurve = useCanvasStore((s) => s.liquifyPressureCurve);
+  const dottedShape = useCanvasStore((s) => s.dottedShape);
+  const dottedSpacing = useCanvasStore((s) => s.dottedSpacing);
+  const dottedScatter = useCanvasStore((s) => s.dottedScatter);
+  const dottedSizeJitter = useCanvasStore((s) => s.dottedSizeJitter);
+  const dottedOpacityJitter = useCanvasStore((s) => s.dottedOpacityJitter);
   const bucketTolerance = useCanvasStore((s) => s.bucketTolerance);
   const bucketReferOtherLayers = useCanvasStore((s) => s.bucketReferOtherLayers);
   const bucketExpand = useCanvasStore((s) => s.bucketExpand);
@@ -157,6 +164,13 @@ export const ToolPropertyPanel: React.FC = () => {
   const setLiquifySize = useCanvasStore((s) => s.setLiquifySize);
   const setLiquifyStrength = useCanvasStore((s) => s.setLiquifyStrength);
   const setLiquifyOpacity = useCanvasStore((s) => s.setLiquifyOpacity);
+  const toggleLiquifyUsePressure = useCanvasStore((s) => s.toggleLiquifyUsePressure);
+  const setLiquifyPressureCurve = useCanvasStore((s) => s.setLiquifyPressureCurve);
+  const setDottedShape = useCanvasStore((s) => s.setDottedShape);
+  const setDottedSpacing = useCanvasStore((s) => s.setDottedSpacing);
+  const setDottedScatter = useCanvasStore((s) => s.setDottedScatter);
+  const setDottedSizeJitter = useCanvasStore((s) => s.setDottedSizeJitter);
+  const setDottedOpacityJitter = useCanvasStore((s) => s.setDottedOpacityJitter);
   const setBucketTolerance = useCanvasStore((s) => s.setBucketTolerance);
   const toggleBucketReferOtherLayers = useCanvasStore((s) => s.toggleBucketReferOtherLayers);
   const setBucketExpand = useCanvasStore((s) => s.setBucketExpand);
@@ -519,6 +533,17 @@ export const ToolPropertyPanel: React.FC = () => {
       {/* CSP Paint Bucket (Flood Fill) Controls */}
       {tool === 'bucket' && (
         <div className="flex flex-col gap-2">
+          <div
+            className="px-2.5 py-1.5 rounded-xl border text-[10px] leading-snug"
+            style={{
+              background: 'var(--accent-soft)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-main)',
+            }}
+          >
+            <b>Note:</b> Fill works on <b>Frames &amp; enclosed sketch lineart</b> (not on reference images).
+          </div>
+
           <label
             className="flex items-center justify-between p-2 rounded-xl border cursor-pointer"
             style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
@@ -640,7 +665,7 @@ export const ToolPropertyPanel: React.FC = () => {
             </div>
             <input
               type="range"
-              min={10}
+              min={5}
               max={100}
               value={Math.round(liquifyStrength * 100)}
               onChange={(e) => setLiquifyStrength(Number(e.target.value) / 100)}
@@ -662,6 +687,38 @@ export const ToolPropertyPanel: React.FC = () => {
               className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
             />
           </div>
+
+          <label
+            className="flex items-center justify-between p-2 rounded-xl border cursor-pointer"
+            style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+          >
+            <div>
+              <div className="text-[10px] font-bold">Pen Pressure Curve</div>
+              <div className="text-[9px]" style={{ color: 'var(--text-muted)' }}>
+                Soft touch = gentle nudge
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={liquifyUsePressure}
+              onChange={toggleLiquifyUsePressure}
+              className="w-3.5 h-3.5 accent-[var(--accent)]"
+            />
+          </label>
+
+          {liquifyUsePressure && (
+            <div
+              className="p-2 rounded-xl border"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              <PressureCurveEditor
+                value={liquifyPressureCurve}
+                onChange={setLiquifyPressureCurve}
+                compact
+                hideToggles
+              />
+            </div>
+          )}
 
           <p className="text-[10px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
             Drag on the active sketch layer to warp pixels smoothly • <b>Ctrl+Z</b> to undo.
@@ -1058,6 +1115,109 @@ export const ToolPropertyPanel: React.FC = () => {
                   </button>
                 </div>
               )}
+            </div>
+          )}
+
+          {/* Dedicated Dotted Brush Controls (Shape, Spacing, Scatter, Size & Opacity Jitter) */}
+          {tool === 'dotted' && (
+            <div
+              className="flex flex-col gap-2 p-2 rounded-xl border"
+              style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="flex flex-col gap-1">
+                <span className="text-[9.5px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  Dot Shape
+                </span>
+                <div className="grid grid-cols-5 gap-1">
+                  {(
+                    [
+                      { id: 'circle', label: '●', title: 'Circle' },
+                      { id: 'square', label: '■', title: 'Square' },
+                      { id: 'diamond', label: '◆', title: 'Diamond' },
+                      { id: 'star', label: '✦', title: 'Sparkle Star' },
+                      { id: 'heart', label: '♥', title: 'Heart' },
+                    ] as const
+                  ).map((sh) => (
+                    <button
+                      key={sh.id}
+                      type="button"
+                      onClick={() => setDottedShape(sh.id)}
+                      className="py-1 rounded-lg text-xs font-bold transition-all"
+                      style={{
+                        background: dottedShape === sh.id ? 'var(--accent)' : 'var(--bg-surface)',
+                        color: dottedShape === sh.id ? '#FFFFFF' : 'var(--text-main)',
+                      }}
+                      title={sh.title}
+                    >
+                      {sh.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-0.5">
+                <div className="flex justify-between text-[10px]">
+                  <span style={{ color: 'var(--text-muted)' }}>Dot Spacing</span>
+                  <span className="font-mono font-semibold">{Math.round(dottedSpacing * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={100}
+                  max={400}
+                  step={10}
+                  value={Math.round(dottedSpacing * 100)}
+                  onChange={(e) => setDottedSpacing(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                />
+              </div>
+
+              <div className="flex flex-col gap-0.5">
+                <div className="flex justify-between text-[10px]">
+                  <span style={{ color: 'var(--text-muted)' }}>Scatter</span>
+                  <span className="font-mono font-semibold">{Math.round(dottedScatter * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(dottedScatter * 100)}
+                  onChange={(e) => setDottedScatter(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                />
+              </div>
+
+              <div className="flex flex-col gap-0.5">
+                <div className="flex justify-between text-[10px]">
+                  <span style={{ color: 'var(--text-muted)' }}>Size Jitter</span>
+                  <span className="font-mono font-semibold">{Math.round(dottedSizeJitter * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(dottedSizeJitter * 100)}
+                  onChange={(e) => setDottedSizeJitter(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                />
+              </div>
+
+              <div className="flex flex-col gap-0.5">
+                <div className="flex justify-between text-[10px]">
+                  <span style={{ color: 'var(--text-muted)' }}>Opacity Jitter</span>
+                  <span className="font-mono font-semibold">{Math.round(dottedOpacityJitter * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={Math.round(dottedOpacityJitter * 100)}
+                  onChange={(e) => setDottedOpacityJitter(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                />
+              </div>
             </div>
           )}
 

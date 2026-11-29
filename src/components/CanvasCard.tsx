@@ -62,12 +62,22 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
   } | null>(null);
 
   const resizeRef = useRef<{
+    corner: 'nw' | 'ne' | 'sw' | 'se';
     startX: number;
     startY: number;
+    origX: number;
+    origY: number;
     origW: number;
     origH: number;
     saved: boolean;
   } | null>(null);
+
+  // Play cute GPU pop-in animation ONLY for freshly added items (never on board reload)
+  const isFreshRef = useRef<boolean | null>(null);
+  if (isFreshRef.current === null) {
+    const tsMatch = item.id.match(/(\d{13})/);
+    isFreshRef.current = tsMatch ? Math.abs(Date.now() - Number(tsMatch[1])) < 1400 : false;
+  }
 
   const rotateRef = useRef<{
     centerX: number;
@@ -111,7 +121,7 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
   };
 
   const handleDragStart = (e: React.PointerEvent) => {
-    if (tool !== 'select' || e.altKey) return;
+    if (e.button !== 0 || tool !== 'select' || e.altKey) return;
     const target = e.target as HTMLElement;
     if (target.closest('input, textarea, button, label, [data-no-drag="true"]')) {
       e.stopPropagation();
@@ -122,7 +132,7 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
   };
 
   const handleEdgeDragStart = (e: React.PointerEvent) => {
-    if (tool !== 'select' || e.altKey) return;
+    if (e.button !== 0 || tool !== 'select' || e.altKey) return;
     beginDrag(e);
   };
 
@@ -154,12 +164,16 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
     dragRef.current = null;
   };
 
-  const handleResizeStart = (e: React.PointerEvent) => {
+  const handleResizeStart = (corner: 'nw' | 'ne' | 'sw' | 'se') => (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
     e.stopPropagation();
     selectItem(item.id);
     resizeRef.current = {
+      corner,
       startX: e.clientX,
       startY: e.clientY,
+      origX: item.x,
+      origY: item.y,
       origW: item.width,
       origH: item.height,
       saved: false,
@@ -170,17 +184,26 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
   const handleResizeMove = (e: React.PointerEvent) => {
     if (!resizeRef.current) return;
     e.stopPropagation();
-    const dx = (e.clientX - resizeRef.current.startX) / zoom;
-    const dy = (e.clientY - resizeRef.current.startY) / zoom;
+    const { corner, startX, startY, origX, origY, origW, origH } = resizeRef.current;
+    const dx = (e.clientX - startX) / zoom;
+    const dy = (e.clientY - startY) / zoom;
     if (!resizeRef.current.saved && (Math.abs(dx) > 1 || Math.abs(dy) > 1)) {
       pushHistory();
       resizeRef.current.saved = true;
     }
-    const nextW = Math.max(minWidth, resizeRef.current.origW + dx);
+
+    const fromLeft = corner === 'nw' || corner === 'sw';
+    const fromTop = corner === 'nw' || corner === 'ne';
+
+    const rawW = fromLeft ? origW - dx : origW + dx;
+    const nextW = Math.max(minWidth, rawW);
     const nextH = keepAspect
-      ? Math.max(minHeight, (nextW / resizeRef.current.origW) * resizeRef.current.origH)
-      : Math.max(minHeight, resizeRef.current.origH + dy);
-    updateItem(item.id, { width: nextW, height: nextH });
+      ? Math.max(minHeight, (nextW / Math.max(1, origW)) * origH)
+      : Math.max(minHeight, fromTop ? origH - dy : origH + dy);
+
+    const nextX = fromLeft ? origX + (origW - nextW) : origX;
+    const nextY = fromTop ? origY + (origH - nextH) : origY;
+    updateItem(item.id, { x: nextX, y: nextY, width: nextW, height: nextH });
   };
 
   const handleResizeEnd = () => {
@@ -236,6 +259,8 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
       onPointerUp={handleDragEnd}
       onPointerCancel={handleDragEnd}
       className={`canvas-card absolute rounded-2xl select-none touch-none transition-shadow ${
+        isFreshRef.current ? 'sparkie-card-pop' : ''
+      } ${
         isDrawingTool
           ? 'pointer-events-none'
           : effectiveLocked
@@ -293,47 +318,77 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
 
       {isSingleSelected && tool === 'select' && (
         <>
-          {/* Corner Rotate Handle (Top-Left) */}
+          {/* Compact Floating Rotate + Delete Pill tucked cleanly above top-right edge */}
           <div
-            onPointerDown={handleRotateStart}
-            onPointerMove={handleRotateMove}
-            onPointerUp={handleRotateEnd}
-            onPointerCancel={handleRotateEnd}
-            className="absolute -top-3 -left-3 w-7 h-7 rounded-full border-2 flex items-center justify-center shadow-md cursor-grab active:cursor-grabbing touch-none z-30 hover:scale-105 transition-transform"
-            style={{
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--accent)',
-              color: 'var(--accent)',
-            }}
-            title="Drag to rotate (hold Shift to snap 15°)"
+            data-no-drag="true"
+            className="absolute -top-9 right-0 flex items-center gap-1 px-1 py-0.5 rounded-full border shadow-md z-30"
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
-            <RotateCw size={12} />
+            <div
+              onPointerDown={handleRotateStart}
+              onPointerMove={handleRotateMove}
+              onPointerUp={handleRotateEnd}
+              onPointerCancel={handleRotateEnd}
+              className="w-6 h-6 rounded-full flex items-center justify-center cursor-sparkie-rotate touch-none hover:bg-black/5 transition-colors"
+              style={{ color: 'var(--accent)' }}
+              title="Drag to rotate (or hover just outside any corner • Shift snaps 15°)"
+            >
+              <RotateCw size={12} />
+            </div>
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                deleteItem(item.id);
+              }}
+              className="w-6 h-6 rounded-full flex items-center justify-center text-white hover:opacity-90 transition-opacity"
+              style={{ background: 'var(--accent)' }}
+              title="Delete item (Del)"
+            >
+              <Trash2 size={12} />
+            </button>
           </div>
 
-          {/* Delete Button (Top-Right) */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              deleteItem(item.id);
-            }}
-            className="absolute -top-3 -right-3 w-7 h-7 rounded-full flex items-center justify-center text-white shadow-md hover:scale-105 transition-transform z-30"
-            style={{ background: 'var(--accent)' }}
-            title="Delete item (Del)"
-          >
-            <Trash2 size={13} />
-          </button>
+          {/* 4 Outer-Corner Rotate Zones (Figma/Canva style: hover just outside any corner to rotate!) */}
+          {(
+            [
+              { key: 'rot-nw', pos: '-top-5 -left-5' },
+              { key: 'rot-ne', pos: '-top-5 -right-5' },
+              { key: 'rot-sw', pos: '-bottom-5 -left-5' },
+              { key: 'rot-se', pos: '-bottom-5 -right-5' },
+            ] as const
+          ).map((z) => (
+            <div
+              key={z.key}
+              onPointerDown={handleRotateStart}
+              onPointerMove={handleRotateMove}
+              onPointerUp={handleRotateEnd}
+              onPointerCancel={handleRotateEnd}
+              className={`absolute ${z.pos} w-5 h-5 cursor-sparkie-rotate touch-none z-20`}
+              title="Drag to rotate (hold Shift to snap 15°)"
+            />
+          ))}
 
-          {/* Corner Resize Handle (Bottom-Right) */}
-          <div
-            onPointerDown={handleResizeStart}
-            onPointerMove={handleResizeMove}
-            onPointerUp={handleResizeEnd}
-            onPointerCancel={handleResizeEnd}
-            className="absolute -bottom-2 -right-2 w-4 h-4 rounded-full border-2 cursor-nwse-resize touch-none shadow z-30"
-            style={{ background: 'var(--bg-surface)', borderColor: 'var(--accent)' }}
-            title="Drag to resize"
-          />
+          {/* 4 Crisp Corner Resize Handles (NW, NE, SW, SE) */}
+          {(
+            [
+              { corner: 'nw', pos: '-top-2 -left-2', cursor: 'cursor-nwse-resize' },
+              { corner: 'ne', pos: '-top-2 -right-2', cursor: 'cursor-nesw-resize' },
+              { corner: 'sw', pos: '-bottom-2 -left-2', cursor: 'cursor-nesw-resize' },
+              { corner: 'se', pos: '-bottom-2 -right-2', cursor: 'cursor-nwse-resize' },
+            ] as const
+          ).map((h) => (
+            <div
+              key={h.corner}
+              onPointerDown={handleResizeStart(h.corner)}
+              onPointerMove={handleResizeMove}
+              onPointerUp={handleResizeEnd}
+              onPointerCancel={handleResizeEnd}
+              className={`absolute ${h.pos} w-3.5 h-3.5 rounded-full border-2 ${h.cursor} touch-none shadow z-30 hover:scale-125 transition-transform`}
+              style={{ background: 'var(--bg-surface)', borderColor: 'var(--accent)' }}
+              title="Drag corner to resize • Hover outside corner to rotate"
+            />
+          ))}
         </>
       )}
     </div>

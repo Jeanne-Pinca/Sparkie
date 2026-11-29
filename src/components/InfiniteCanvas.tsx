@@ -142,6 +142,8 @@ export const InfiniteCanvas: React.FC = () => {
   const stabilization = useCanvasStore((s) => s.stabilization);
   const showDotGrid = useCanvasStore((s) => s.showDotGrid);
   const showBrushCursorSetting = useCanvasStore((s) => s.showBrushCursor);
+  const brushCursorStyle = useCanvasStore((s) => s.brushCursorStyle);
+  const showToolIconCursor = useCanvasStore((s) => s.showToolIconCursor);
   const eyedropperTarget = useCanvasStore((s) => s.eyedropperTarget);
   const viewport = useCanvasStore((s) => s.viewport);
 
@@ -334,6 +336,8 @@ export const InfiniteCanvas: React.FC = () => {
 
   const showBrushCircle =
     showBrushCursorSetting &&
+    brushCursorStyle !== 'crosshair' &&
+    brushCursorStyle !== 'arrow' &&
     !spacePressed &&
     !altPressed &&
     !resizingBrush &&
@@ -1411,6 +1415,12 @@ export const InfiniteCanvas: React.FC = () => {
     const sized = syncCanvasSize(canvas);
     if (!canvas || !sized || !stroke) return;
 
+    const stNow = useCanvasStore.getState();
+    const layerObj = stNow.layers.find((l) => l.id === (stroke.layerId ?? activeLayerId));
+    const clipFrame = layerObj?.frameId
+      ? stNow.items.find((it) => it.id === layerObj.frameId && it.type === 'frame') ?? null
+      : null;
+
     if (stroke.alphaLocked && !stroke.isEraser) {
       let scratch = liveAlphaScratchRef.current;
       if (!scratch) {
@@ -1428,6 +1438,11 @@ export const InfiniteCanvas: React.FC = () => {
       sCtx.save();
       sCtx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
       sCtx.scale(viewport.zoom, viewport.zoom);
+      if (clipFrame) {
+        sCtx.beginPath();
+        sCtx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
+        sCtx.clip();
+      }
       renderStroke(sCtx, { ...stroke, alphaLocked: false }, false);
       sCtx.restore();
       blitAlphaLockedPreview(stroke.layerId ?? activeLayerId, scratch);
@@ -1443,6 +1458,11 @@ export const InfiniteCanvas: React.FC = () => {
     ctx.save();
     ctx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
     ctx.scale(viewport.zoom, viewport.zoom);
+    if (clipFrame) {
+      ctx.beginPath();
+      ctx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
+      ctx.clip();
+    }
     renderStroke(ctx, stroke, false);
     ctx.restore();
   }, [viewport, syncCanvasSize, activeLayerId, blitAlphaLockedPreview]);
@@ -2302,6 +2322,24 @@ export const InfiniteCanvas: React.FC = () => {
       }
       e.preventDefault();
       selectItem(null);
+      const stBucket = useCanvasStore.getState();
+      const bLayer = stBucket.layers.find((l) => l.id === activeLayerId);
+      const bFrame = bLayer?.frameId
+        ? stBucket.items.find((it) => it.id === bLayer.frameId && it.type === 'frame') ?? null
+        : null;
+      if (bFrame) {
+        if (
+          world.x < bFrame.x ||
+          world.x > bFrame.x + bFrame.width ||
+          world.y < bFrame.y ||
+          world.y > bFrame.y + bFrame.height
+        ) {
+          showToast('Fill only works inside the active Frame');
+          return;
+        }
+      } else if (!stBucket.items.some((it) => it.type === 'frame')) {
+        showToast('Tip: Create a Frame for crisp bounded Paint Bucket fills');
+      }
       const { dpr, offsetX, offsetY } = canvasRectRef.current;
       const refCanvas = bucketReferOtherLayers
         ? staticCanvasRef.current
@@ -2571,7 +2609,11 @@ export const InfiniteCanvas: React.FC = () => {
         thickness: stSnap.brushThickness,
         angle: stSnap.brushAngle,
         followDirection: stSnap.brushFollowDirection,
-        spacing: stSnap.brushSpacing,
+        spacing: tool === 'dotted' ? stSnap.dottedSpacing : stSnap.brushSpacing,
+        dottedShape: tool === 'dotted' ? stSnap.dottedShape : undefined,
+        dottedScatter: tool === 'dotted' ? stSnap.dottedScatter : undefined,
+        dottedSizeJitter: tool === 'dotted' ? stSnap.dottedSizeJitter : undefined,
+        dottedOpacityJitter: tool === 'dotted' ? stSnap.dottedOpacityJitter : undefined,
         startTaper: stSnap.startTaper,
         endTaper: stSnap.endTaper,
         dynamicsSnapshot: {
@@ -2706,8 +2748,16 @@ export const InfiniteCanvas: React.FC = () => {
       const { dpr, offsetX, offsetY } = canvasRectRef.current;
       liq.pendingPx = (world.x * viewport.zoom + viewport.x + offsetX) * dpr;
       liq.pendingPy = (world.y * viewport.zoom + viewport.y + offsetY) * dpr;
-      // Stylus pressure scales Liquify strength naturally (light touch = subtle nudge, firm = full warp!)
-      const liqPressure = e.pointerType === 'pen' ? Math.max(0.15, Math.min(1, e.pressure)) : 1;
+      // Evaluate stylus pressure through the user's Liquify Pressure Curve!
+      const stLiq = useCanvasStore.getState();
+      let liqPressure = 1;
+      if (stLiq.liquifyUsePressure && e.pointerType === 'pen') {
+        const rawP = Math.max(0.05, Math.min(1, e.pressure));
+        const [, y1, , y2] = stLiq.liquifyPressureCurve;
+        const u = 1 - rawP;
+        // Smooth cubic Bezier curve evaluation on [0, y1, y2, 1]
+        liqPressure = Math.max(0.08, Math.min(1, 3 * u * u * rawP * y1 + 3 * u * rawP * rawP * y2 + rawP * rawP * rawP));
+      }
       (liq as any).pendingPressure = liqPressure;
 
       // Batch Liquify warps strictly to 1 per animation frame (eliminates 240Hz XP-Pen event backlog!)
@@ -3653,7 +3703,23 @@ export const InfiniteCanvas: React.FC = () => {
       ? 'cursor-grab active:cursor-grabbing'
       : showBrushCircle
       ? 'cursor-none'
-      : tool === 'note' || tool === 'palette' || tool === 'lasso'
+      : (isBrushTool(tool) || tool === 'eraser' || tool === 'liquify') && brushCursorStyle === 'crosshair'
+      ? 'cursor-sparkie-crosshair'
+      : (isBrushTool(tool) || tool === 'eraser' || tool === 'liquify') && brushCursorStyle === 'arrow'
+      ? 'cursor-sparkie-select'
+      : showToolIconCursor && tool === 'bucket'
+      ? 'cursor-sparkie-bucket'
+      : showToolIconCursor && tool === 'cutout'
+      ? 'cursor-sparkie-cutout'
+      : showToolIconCursor && tool === 'lasso'
+      ? 'cursor-sparkie-lasso'
+      : showToolIconCursor && tool === 'note'
+      ? 'cursor-sparkie-note'
+      : showToolIconCursor && tool === 'palette'
+      ? 'cursor-sparkie-palette'
+      : showToolIconCursor && tool === 'frame'
+      ? 'cursor-sparkie-frame'
+      : tool === 'note' || tool === 'palette' || tool === 'lasso' || tool === 'bucket' || tool === 'cutout' || tool === 'frame'
       ? 'cursor-sparkie-draw'
       : tool === 'text'
       ? 'cursor-text'
@@ -4623,7 +4689,7 @@ export const InfiniteCanvas: React.FC = () => {
         </div>
       )}
 
-      {/* CSP-style Exact-Size Circle Brush Cursor */}
+      {/* CSP-style Configurable Exact-Size Brush Cursor (Circle / Dot / Crosshair / Tool Icon) */}
       {showBrushCircle && (
         <div
           ref={brushCursorRef}
@@ -4637,10 +4703,30 @@ export const InfiniteCanvas: React.FC = () => {
             willChange: 'transform',
           }}
         >
-          <span
-            className="w-1 h-1 rounded-full"
-            style={{ background: tool === 'eraser' ? '#1C1C1E' : brushColor }}
-          />
+          {(brushCursorStyle === 'circleDot' || brushCursorStyle === 'toolIcon') && (
+            <span
+              className="w-1 h-1 rounded-full"
+              style={{ background: tool === 'eraser' ? '#1C1C1E' : brushColor }}
+            />
+          )}
+          {brushCursorStyle === 'circleCross' && (
+            <svg width="10" height="10" viewBox="0 0 10 10" className="overflow-visible">
+              <path d="M5 1v8M1 5h8" stroke="#FFFFFF" strokeWidth="2.4" strokeLinecap="round" />
+              <path d="M5 1v8M1 5h8" stroke="#1C1C1E" strokeWidth="1.2" strokeLinecap="round" />
+            </svg>
+          )}
+          {brushCursorStyle === 'toolIcon' && (
+            <span
+              className="absolute -bottom-3 -right-3 px-1 py-0.5 rounded-md text-[9px] font-bold shadow border"
+              style={{
+                background: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--accent)',
+              }}
+            >
+              {tool === 'eraser' ? '⌫' : tool === 'liquify' ? '〰' : tool === 'dotted' ? '✦' : '✎'}
+            </span>
+          )}
         </div>
       )}
 

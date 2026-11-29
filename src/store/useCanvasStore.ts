@@ -31,10 +31,12 @@ import {
 } from '../utils/layerTree';
 import type {
   BoardSummary,
+  BrushCursorStyle,
   BrushDynamicsConfig,
   BrushType,
   CanvasItem,
   CutoutMode,
+  DottedShape,
   EraserMode,
   FrameItem,
   FramePreset,
@@ -138,6 +140,15 @@ interface CanvasState {
   liquifySize: number;
   liquifyStrength: number;
   liquifyOpacity: number;
+  liquifyUsePressure: boolean;
+  liquifyPressureCurve: [number, number, number, number];
+  dottedShape: DottedShape;
+  dottedSpacing: number;
+  dottedScatter: number;
+  dottedSizeJitter: number;
+  dottedOpacityJitter: number;
+  brushCursorStyle: BrushCursorStyle;
+  showToolIconCursor: boolean;
   bucketTolerance: number;
   bucketReferOtherLayers: boolean;
   bucketExpand: number;
@@ -218,6 +229,15 @@ interface CanvasState {
   setLiquifySize: (size: number) => void;
   setLiquifyStrength: (strength: number) => void;
   setLiquifyOpacity: (opacity: number) => void;
+  toggleLiquifyUsePressure: () => void;
+  setLiquifyPressureCurve: (curve: [number, number, number, number]) => void;
+  setDottedShape: (shape: DottedShape) => void;
+  setDottedSpacing: (spacing: number) => void;
+  setDottedScatter: (scatter: number) => void;
+  setDottedSizeJitter: (jitter: number) => void;
+  setDottedOpacityJitter: (jitter: number) => void;
+  setBrushCursorStyle: (style: BrushCursorStyle) => void;
+  toggleShowToolIconCursor: () => void;
   setBucketTolerance: (tolerance: number) => void;
   toggleBucketReferOtherLayers: () => void;
   setBucketExpand: (expand: number) => void;
@@ -713,8 +733,17 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   lassoMode: 'replace',
   liquifyMode: 'push',
   liquifySize: 56,
-  liquifyStrength: 0.55,
+  liquifyStrength: 0.25,
   liquifyOpacity: 1,
+  liquifyUsePressure: true,
+  liquifyPressureCurve: [0.25, 0.35, 0.75, 0.85],
+  dottedShape: 'circle',
+  dottedSpacing: 1.8,
+  dottedScatter: 0,
+  dottedSizeJitter: 0,
+  dottedOpacityJitter: 0,
+  brushCursorStyle: 'circleDot',
+  showToolIconCursor: true,
   bucketTolerance: 32,
   bucketReferOtherLayers: true,
   bucketExpand: 1,
@@ -1507,9 +1536,24 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setLiquifyMode: (liquifyMode) => set({ liquifyMode }),
   setLiquifySize: (liquifySize) => set({ liquifySize: Math.min(160, Math.max(12, Math.round(liquifySize))) }),
   setLiquifyStrength: (liquifyStrength) =>
-    set({ liquifyStrength: Math.min(1, Math.max(0.08, liquifyStrength)) }),
+    set({ liquifyStrength: Math.min(1, Math.max(0.05, liquifyStrength)) }),
   setLiquifyOpacity: (liquifyOpacity) =>
     set({ liquifyOpacity: Math.min(1, Math.max(0.1, liquifyOpacity)) }),
+  toggleLiquifyUsePressure: () =>
+    set((s) => ({ liquifyUsePressure: !s.liquifyUsePressure })),
+  setLiquifyPressureCurve: (liquifyPressureCurve) => set({ liquifyPressureCurve }),
+  setDottedShape: (dottedShape) => set({ dottedShape }),
+  setDottedSpacing: (dottedSpacing) =>
+    set({ dottedSpacing: Math.min(4, Math.max(1, dottedSpacing)) }),
+  setDottedScatter: (dottedScatter) =>
+    set({ dottedScatter: Math.min(1, Math.max(0, dottedScatter)) }),
+  setDottedSizeJitter: (dottedSizeJitter) =>
+    set({ dottedSizeJitter: Math.min(1, Math.max(0, dottedSizeJitter)) }),
+  setDottedOpacityJitter: (dottedOpacityJitter) =>
+    set({ dottedOpacityJitter: Math.min(1, Math.max(0, dottedOpacityJitter)) }),
+  setBrushCursorStyle: (brushCursorStyle) => set({ brushCursorStyle }),
+  toggleShowToolIconCursor: () =>
+    set((s) => ({ showToolIconCursor: !s.showToolIconCursor })),
   setBucketTolerance: (bucketTolerance) =>
     set({ bucketTolerance: Math.min(100, Math.max(0, Math.round(bucketTolerance))) }),
   toggleBucketReferOtherLayers: () =>

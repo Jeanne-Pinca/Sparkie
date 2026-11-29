@@ -1,4 +1,5 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { Palette } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
 import { useCanvasStore } from '../store/useCanvasStore';
 import type { NoteItem } from '../types/canvas';
@@ -15,6 +16,7 @@ export const NoteCard: React.FC<{ item: NoteItem }> = ({ item }) => {
   const updateItem = useCanvasStore((s) => s.updateItem);
   const selectedIds = useCanvasStore((s) => s.selectedIds);
   const isSelected = selectedIds.includes(item.id);
+  const [colorOpen, setColorOpen] = useState(false);
 
   return (
     <CanvasCard
@@ -28,39 +30,83 @@ export const NoteCard: React.FC<{ item: NoteItem }> = ({ item }) => {
         boxShadow: '0 8px 24px rgba(61, 37, 48, 0.07)',
       }}
     >
-      <div className="w-full h-full p-4 flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
-          <input
-            type="text"
-            value={item.title}
-            onChange={(e) => updateItem(item.id, { title: e.target.value })}
-            placeholder="Title..."
-            className="w-full bg-transparent text-[13px] font-bold tracking-tight outline-none placeholder:opacity-40"
-            style={{ color: '#3D2530' }}
-          />
-          {isSelected && (
-            <div className="flex items-center gap-1 shrink-0">
-              {NOTE_TINTS.map((t) => {
-                const active = (item.bgColor || '#FFF0F5').toLowerCase() === t.bg.toLowerCase();
-                return (
-                  <button
-                    key={t.bg}
-                    type="button"
-                    onClick={() => updateItem(item.id, { bgColor: t.bg })}
-                    className="w-3.5 h-3.5 rounded-full transition-transform hover:scale-110"
-                    style={{
-                      background: t.bg,
-                      boxShadow: active
-                        ? '0 0 0 1.5px #FFFFFF, 0 0 0 3px var(--accent)'
-                        : 'inset 0 0 0 1px rgba(61, 37, 48, 0.16)',
-                    }}
-                    title={t.label}
+      <div className="relative w-full h-full p-4 flex flex-col gap-2">
+        {/* Compact Color Button Popover tucked cleanly at top-left above card when selected (never blocks title!) */}
+        {isSelected && (
+          <div
+            data-no-drag="true"
+            className="absolute -top-9 left-0 flex items-center gap-1 z-30"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              type="button"
+              onClick={() => setColorOpen((v) => !v)}
+              className="h-7 px-2 rounded-full border shadow-md flex items-center gap-1.5 text-[10px] font-semibold hover:opacity-90 transition-opacity"
+              style={{
+                background: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-main)',
+              }}
+              title="Change sticky note color"
+            >
+              <span
+                className="w-3 h-3 rounded-full border border-black/15 shrink-0"
+                style={{ background: item.bgColor || '#FFF0F5' }}
+              />
+              <Palette size={11} style={{ color: 'var(--accent)' }} />
+            </button>
+
+            {colorOpen && (
+              <div
+                className="flex items-center gap-1.5 px-2 py-1 rounded-full border shadow-lg"
+                style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                {NOTE_TINTS.map((t) => {
+                  const active = (item.bgColor || '#FFF0F5').toLowerCase() === t.bg.toLowerCase();
+                  return (
+                    <button
+                      key={t.bg}
+                      type="button"
+                      onClick={() => {
+                        updateItem(item.id, { bgColor: t.bg });
+                        setColorOpen(false);
+                      }}
+                      className="w-4 h-4 rounded-full transition-transform hover:scale-110"
+                      style={{
+                        background: t.bg,
+                        boxShadow: active
+                          ? '0 0 0 1.5px #FFFFFF, 0 0 0 3px var(--accent)'
+                          : 'inset 0 0 0 1px rgba(61, 37, 48, 0.2)',
+                      }}
+                      title={t.label}
+                    />
+                  );
+                })}
+                <label
+                  className="relative w-4 h-4 rounded-full border border-black/20 overflow-hidden cursor-pointer hover:scale-110 transition-transform"
+                  title="Custom tint"
+                  style={{ background: 'conic-gradient(#F4A2B8, #FCE38A, #95E1D3, #B8B5FF, #F4A2B8)' }}
+                >
+                  <input
+                    type="color"
+                    value={item.bgColor || '#FFF0F5'}
+                    onChange={(e) => updateItem(item.id, { bgColor: e.target.value })}
+                    className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                   />
-                );
-              })}
-            </div>
-          )}
-        </div>
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+
+        <input
+          type="text"
+          value={item.title}
+          onChange={(e) => updateItem(item.id, { title: e.target.value })}
+          placeholder="Title..."
+          className="w-full bg-transparent text-[13px] font-bold tracking-tight outline-none placeholder:opacity-40"
+          style={{ color: '#3D2530' }}
+        />
 
         <textarea
           value={item.content}

@@ -1054,16 +1054,88 @@ export function renderStroke(
     traceSmoothSpline(ctx, points);
     ctx.stroke();
   } else if (brush === 'dotted') {
-    ctx.globalAlpha = opacity * density;
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(2.2, size * 0.65);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    const gapMult = 0.6 + (stroke.spacing ?? 0.25) * 4.5;
-    ctx.setLineDash([0.1, Math.max(6, size * gapMult)]);
-    traceSmoothSpline(ctx, points);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const shape = stroke.dottedShape ?? 'circle';
+    const baseR = Math.max(1.4, size * 0.42);
+    const stepDist = Math.max(4, size * (stroke.spacing ?? 1.8));
+    const scatter = (stroke.dottedScatter ?? 0) * size * 2.4;
+    const sizeJitter = stroke.dottedSizeJitter ?? 0;
+    const opJitter = stroke.dottedOpacityJitter ?? 0;
+    const baseAlpha = opacity * density;
+
+    // Deterministic per-dot hash so dots NEVER flicker on redraw/pan!
+    let seed = 2166136261;
+    for (let c = 0; c < stroke.id.length; c++) {
+      seed ^= stroke.id.charCodeAt(c);
+      seed = Math.imul(seed, 16777619);
+    }
+    const rand = (n: number) => {
+      let x = (seed ^ Math.imul(n + 1, 0x9e3779b1)) >>> 0;
+      x ^= x >>> 16;
+      x = Math.imul(x, 0x85ebca6b) >>> 0;
+      x ^= x >>> 13;
+      return (x >>> 0) / 4294967295;
+    };
+
+    const stampDot = (dx: number, dy: number, idx: number) => {
+      const ang = rand(idx * 3 + 1) * Math.PI * 2;
+      const scDist = scatter > 0 ? rand(idx * 3 + 2) * scatter : 0;
+      const x = dx + Math.cos(ang) * scDist;
+      const y = dy + Math.sin(ang) * scDist;
+      const rScale = sizeJitter > 0 ? Math.max(0.25, 1 - sizeJitter * 0.75 * rand(idx * 3 + 3)) : 1;
+      const r = Math.max(1, baseR * rScale);
+      const aScale = opJitter > 0 ? Math.max(0.15, 1 - opJitter * 0.85 * rand(idx * 3 + 4)) : 1;
+
+      ctx.globalAlpha = Math.max(0.05, Math.min(1, baseAlpha * aScale));
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      if (shape === 'circle') {
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+      } else if (shape === 'square') {
+        ctx.rect(x - r, y - r, r * 2, r * 2);
+      } else if (shape === 'diamond') {
+        ctx.moveTo(x, y - r * 1.25);
+        ctx.lineTo(x + r * 1.25, y);
+        ctx.lineTo(x, y + r * 1.25);
+        ctx.lineTo(x - r * 1.25, y);
+        ctx.closePath();
+      } else if (shape === 'star') {
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI) / 4 - Math.PI / 2;
+          const rad = k % 2 === 0 ? r * 1.45 : r * 0.52;
+          const px = x + Math.cos(a) * rad;
+          const py = y + Math.sin(a) * rad;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+      } else if (shape === 'heart') {
+        const s = r * 0.14;
+        ctx.moveTo(x, y + 6 * s);
+        ctx.bezierCurveTo(x - 10 * s, y - 1 * s, x - 9 * s, y - 9 * s, x, y - 3.5 * s);
+        ctx.bezierCurveTo(x + 9 * s, y - 9 * s, x + 10 * s, y - 1 * s, x, y + 6 * s);
+        ctx.closePath();
+      }
+      ctx.fill();
+    };
+
+    let dotIndex = 0;
+    let accum = 0;
+    stampDot(points[0][0], points[0][1], dotIndex++);
+    for (let i = 1; i < points.length; i++) {
+      const x0 = points[i - 1][0];
+      const y0 = points[i - 1][1];
+      const x1 = points[i][0];
+      const y1 = points[i][1];
+      const segLen = Math.hypot(x1 - x0, y1 - y0);
+      if (segLen < 0.01) continue;
+      let dist = stepDist - accum;
+      while (dist <= segLen) {
+        const t = dist / segLen;
+        stampDot(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, dotIndex++);
+        dist += stepDist;
+      }
+      accum = segLen - (dist - stepDist);
+    }
   } else if (brush === 'pencil') {
     const len = points.length;
     for (let i = 1; i < len; i++) {

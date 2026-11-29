@@ -63,6 +63,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const stabilization = useCanvasStore((s) => s.stabilization);
   const showDotGrid = useCanvasStore((s) => s.showDotGrid);
   const showBrushCursor = useCanvasStore((s) => s.showBrushCursor);
+  const brushCursorStyle = useCanvasStore((s) => s.brushCursorStyle);
+  const showToolIconCursor = useCanvasStore((s) => s.showToolIconCursor);
   const allowPenToType = useCanvasStore((s) => s.allowPenToType);
   const autoHideTitleBar = useCanvasStore((s) => s.autoHideTitleBar);
   const smoothZoom = useCanvasStore((s) => s.smoothZoom);
@@ -79,6 +81,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
   const setStabilization = useCanvasStore((s) => s.setStabilization);
   const toggleDotGrid = useCanvasStore((s) => s.toggleDotGrid);
   const toggleBrushCursor = useCanvasStore((s) => s.toggleBrushCursor);
+  const setBrushCursorStyle = useCanvasStore((s) => s.setBrushCursorStyle);
+  const toggleShowToolIconCursor = useCanvasStore((s) => s.toggleShowToolIconCursor);
   const toggleAllowPenToType = useCanvasStore((s) => s.toggleAllowPenToType);
   const toggleAutoHideTitleBar = useCanvasStore((s) => s.toggleAutoHideTitleBar);
   const toggleSmoothZoom = useCanvasStore((s) => s.toggleSmoothZoom);
@@ -569,6 +573,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ open, onClose }) =
                       type="checkbox"
                       checked={allowPenToType}
                       onChange={toggleAllowPenToType}
+                      className="w-4 h-4 accent-[var(--accent)] shrink-0"
+                    />
+                  </label>
+                </section>
+
+                {/* CSP-Style Cursor Preferences */}
+                <section
+                  className="p-3.5 rounded-2xl border flex flex-col gap-2.5"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div>
+                    <div className="text-xs font-semibold">Cursor Preferences (CSP Style)</div>
+                    <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                      Choose how brush &amp; tool cursors appear on the canvas
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'circle', label: 'Circle' },
+                        { id: 'circleDot', label: 'Circle + Dot' },
+                        { id: 'circleCross', label: 'Circle + Cross' },
+                        { id: 'toolIcon', label: 'Circle + Icon' },
+                        { id: 'crosshair', label: 'Crosshair' },
+                        { id: 'arrow', label: 'Arrow' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = brushCursorStyle === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setBrushCursorStyle(opt.id)}
+                          className="py-1.5 px-2 rounded-xl border text-[10px] font-semibold transition-all"
+                          style={{
+                            background: active ? 'var(--accent)' : 'var(--bg-canvas)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                            color: active ? '#FFFFFF' : 'var(--text-main)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <label
+                    className="flex items-center justify-between p-2.5 rounded-xl border cursor-pointer"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div>
+                      <div className="text-xs font-medium">Tool Icon Cursors</div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        Show custom bucket, scissors, lasso, note &amp; frame icons
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={showToolIconCursor}
+                      onChange={toggleShowToolIconCursor}
                       className="w-4 h-4 accent-[var(--accent)] shrink-0"
                     />
                   </label>
