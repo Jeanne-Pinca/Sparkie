@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
-import { Download, Frame, Grid3X3, Layers, Palette, Trash2 } from 'lucide-react';
-import { useCanvasStore } from '../store/useCanvasStore';
+import { Download, Frame, Grid3X3, Layers, Palette, RotateCw, Trash2 } from 'lucide-react';
+import { isFreshItem, useCanvasStore } from '../store/useCanvasStore';
 import { renderStroke } from '../utils/strokes';
 import type { FrameGuideType, FrameItem, ImageItem, NoteItem } from '../types/canvas';
 
@@ -64,10 +64,46 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
   } | null>(null);
 
   const isSelected = selectedIds.includes(item.id);
+  const isDeleting = useCanvasStore((s) => s.deletingIds.includes(item.id));
   const isSelectMode = tool === 'select';
   const locked = Boolean(item.locked);
   const frameLayers = layers.filter((l) => l.frameId === item.id);
   const isActiveFrameLayer = frameLayers.some((l) => l.id === activeLayerId);
+
+  const frameBoxRef = useRef<HTMLDivElement>(null);
+  const isFreshRef = useRef<boolean | null>(null);
+  if (isFreshRef.current === null) {
+    isFreshRef.current = isFreshItem(item.id);
+  }
+
+  const handleRotatePointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0 || locked) return;
+    e.stopPropagation();
+    const rect = frameBoxRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const startAngle = Math.atan2(e.clientY - cy, e.clientX - cx);
+    const origRot = item.rotation ?? 0;
+    let saved = false;
+    const onMove = (ev: PointerEvent) => {
+      const ang = Math.atan2(ev.clientY - cy, ev.clientX - cx);
+      const deltaDeg = ((ang - startAngle) * 180) / Math.PI;
+      if (!saved && Math.abs(deltaDeg) > 1) {
+        pushHistory();
+        saved = true;
+      }
+      let nextRot = origRot + deltaDeg;
+      if (ev.shiftKey) nextRot = Math.round(nextRot / 15) * 15;
+      updateItem(item.id, { rotation: Math.round(nextRot) });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   // Header drag (works in select mode; clicking header in any mode still selects & blurs inputs so shortcuts apply!)
   const handleHeaderPointerDown = (e: React.PointerEvent) => {
@@ -302,13 +338,17 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
 
   return (
     <div
-      className="absolute group"
+      ref={frameBoxRef}
+      className={`absolute group ${
+        isDeleting ? 'sparkie-card-poof' : isFreshRef.current ? 'sparkie-card-pop' : ''
+      }`}
       style={{
         left: item.x,
         top: item.y,
         width: item.width,
         height: item.height,
         opacity: item.opacity ?? 1,
+        transform: item.rotation ? `rotate(${item.rotation}deg)` : undefined,
         pointerEvents: 'none',
       }}
     >
@@ -440,6 +480,20 @@ export const FrameCard: React.FC<{ item: FrameItem }> = ({ item }) => {
           >
             <Download size={11} />
           </button>
+          <button
+            type="button"
+            onPointerDown={handleRotatePointerDown}
+            onDoubleClick={(e) => {
+              e.stopPropagation();
+              updateItem(item.id, { rotation: 0 });
+              showToast('Reset frame rotation to 0°');
+            }}
+            className="w-5 h-5 rounded-md flex items-center justify-center hover:bg-black/5 cursor-sparkie-rotate touch-none"
+            title="Drag to rotate frame (Shift snaps 15° • Double-click resets to 0°)"
+          >
+            <RotateCw size={11} />
+          </button>
+
           <button
             type="button"
             onClick={(e) => {

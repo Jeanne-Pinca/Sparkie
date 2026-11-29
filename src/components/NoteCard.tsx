@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Palette } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
 import { useCanvasStore } from '../store/useCanvasStore';
@@ -17,6 +17,14 @@ export const NoteCard: React.FC<{ item: NoteItem }> = ({ item }) => {
   const selectedIds = useCanvasStore((s) => s.selectedIds);
   const isSelected = selectedIds.includes(item.id);
   const [colorOpen, setColorOpen] = useState(false);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    const el = titleRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [item.title, item.width]);
 
   return (
     <CanvasCard
@@ -99,12 +107,16 @@ export const NoteCard: React.FC<{ item: NoteItem }> = ({ item }) => {
           </div>
         )}
 
-        <input
-          type="text"
+        <textarea
+          ref={titleRef}
+          rows={1}
           value={item.title}
           onChange={(e) => updateItem(item.id, { title: e.target.value })}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.preventDefault();
+          }}
           placeholder="Title..."
-          className="w-full bg-transparent text-[13px] font-bold tracking-tight outline-none placeholder:opacity-40"
+          className="w-full bg-transparent text-[13px] font-bold tracking-tight leading-snug outline-none resize-none overflow-hidden break-words shrink-0 placeholder:opacity-40"
           style={{ color: '#3D2530' }}
         />
 

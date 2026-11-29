@@ -33,6 +33,7 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
   const [fontMenuOpen, setFontMenuOpen] = useState(false);
   const [fontSearch, setFontSearch] = useState('');
   const [visibleFontCount, setVisibleFontCount] = useState(40);
+  const [hoveredFont, setHoveredFont] = useState<string | null>(null);
   const [systemFonts, setSystemFonts] = useState<string[]>([]);
   const [loadingFonts, setLoadingFonts] = useState(false);
 
@@ -111,7 +112,7 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
               {fontMenuOpen && (
                 <div
                   onWheel={(e) => e.stopPropagation()}
-                  className="absolute top-7 left-0 w-56 max-h-64 rounded-2xl border shadow-2xl p-1.5 flex flex-col gap-1 z-50"
+                  className="absolute top-7 left-0 w-60 max-h-72 rounded-2xl border shadow-2xl p-1.5 flex flex-col gap-1 z-[70]"
                   style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
                 >
                   <div
@@ -132,6 +133,25 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
                     />
                   </div>
 
+                  {/* Live Single-Font Preview Strip (zero lag, previews any hovered PC font accurately!) */}
+                  <div
+                    className="px-2.5 py-1.5 rounded-xl border shrink-0 overflow-hidden"
+                    style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    <div className="text-[8.5px] font-bold uppercase tracking-wider opacity-55">
+                      Live Preview
+                    </div>
+                    <div
+                      className="text-sm leading-snug truncate pt-0.5"
+                      style={{
+                        fontFamily: hoveredFont || item.fontFamily || undefined,
+                        color: 'var(--text-main)',
+                      }}
+                    >
+                      {item.content.trim().slice(0, 24) || 'AaBbCc 123 Sparkie'}
+                    </div>
+                  </div>
+
                   <div
                     onWheel={(e) => e.stopPropagation()}
                     className="overflow-y-auto flex-1 flex flex-col gap-0.5 pr-0.5"
@@ -145,6 +165,8 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
                         <button
                           key={f.label}
                           type="button"
+                          onMouseEnter={() => setHoveredFont(f.family)}
+                          onMouseLeave={() => setHoveredFont(null)}
                           onClick={() => {
                             updateItem(item.id, { fontFamily: f.family });
                             setFontMenuOpen(false);
@@ -171,6 +193,8 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
                         <button
                           key={fam}
                           type="button"
+                          onMouseEnter={() => setHoveredFont(cssFam)}
+                          onMouseLeave={() => setHoveredFont(null)}
                           onClick={() => {
                             updateItem(item.id, { fontFamily: cssFam });
                             setFontMenuOpen(false);

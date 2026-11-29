@@ -341,3 +341,37 @@ textarea,
 .sparkie-swatch-dock {
   animation: sparkie-swatch-dock 360ms cubic-bezier(0.22, 1.25, 0.36, 1) both;
 }
+
+@keyframes sparkie-card-poof {
+  0% {
+    opacity: 1;
+    scale: 1;
+    translate: 0 0;
+  }
+  100% {
+    opacity: 0;
+    scale: 0.84;
+    translate: 0 -8px;
+  }
+}
+
+.sparkie-card-poof {
+  animation: sparkie-card-poof 170ms cubic-bezier(0.4, 0, 1, 1) forwards !important;
+  pointer-events: none !important;
+}
+
+@keyframes sparkie-palette-nudge {
+  0% {
+    scale: 1;
+  }
+  45% {
+    scale: 1.025;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+.sparkie-palette-nudge {
+  animation: sparkie-palette-nudge 240ms cubic-bezier(0.22, 1.25, 0.36, 1);
+}

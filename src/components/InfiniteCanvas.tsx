@@ -590,10 +590,10 @@ export const InfiniteCanvas: React.FC = () => {
       strokes.length === meta.strokeCount &&
       (strokes.length === 0 || strokes[strokes.length - 1].id === meta.lastStrokeId);
 
-    const frameMap = new Map<string, { x: number; y: number; width: number; height: number }>();
+    const frameMap = new Map<string, { x: number; y: number; width: number; height: number; rotation?: number }>();
     for (const it of items) {
       if (it.type === 'frame') {
-        frameMap.set(it.id, { x: it.x, y: it.y, width: it.width, height: it.height });
+        frameMap.set(it.id, { x: it.x, y: it.y, width: it.width, height: it.height, rotation: it.rotation });
       }
     }
     const getLayerFrame = (layerId: string) => {
@@ -609,6 +609,21 @@ export const InfiniteCanvas: React.FC = () => {
       const prevSig = layerSigRef.current.get(targetLayerId) ?? '0:';
       saveUndoSnapshot(targetLayerId, prevSig, lc);
 
+      const traceFrameClip = (c: CanvasRenderingContext2D, f: { x: number; y: number; width: number; height: number; rotation?: number }) => {
+        if (f.rotation) {
+          c.save();
+          c.translate(f.x + f.width / 2, f.y + f.height / 2);
+          c.rotate((f.rotation * Math.PI) / 180);
+          c.beginPath();
+          c.rect(-f.width / 2, -f.height / 2, f.width, f.height);
+          c.restore();
+        } else {
+          c.beginPath();
+          c.rect(f.x, f.y, f.width, f.height);
+        }
+        c.clip();
+      };
+
       const clipFrame = getLayerFrame(targetLayerId);
       const lCtx = lc.getContext('2d');
       if (lCtx) {
@@ -616,16 +631,12 @@ export const InfiniteCanvas: React.FC = () => {
         lCtx.setTransform(sized.dpr, 0, 0, sized.dpr, 0, 0);
         lCtx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
         lCtx.scale(viewport.zoom, viewport.zoom);
-        if (clipFrame) {
-          lCtx.beginPath();
-          lCtx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
-          lCtx.clip();
-        }
+        if (clipFrame) traceFrameClip(lCtx, clipFrame);
         renderStroke(lCtx, newest, true);
         lCtx.restore();
       }
       const layerStrokes = strokes.filter((st) => (st.layerId ?? fallbackLayerId) === targetLayerId);
-      const fTag = clipFrame ? `|F:${clipFrame.x},${clipFrame.y},${clipFrame.width},${clipFrame.height}` : '';
+      const fTag = clipFrame ? `|F:${clipFrame.x},${clipFrame.y},${clipFrame.width},${clipFrame.height},${clipFrame.rotation ?? 0}` : '';
       const nextSig = `${layerStrokes.length}:${newest.id}${fTag}`;
       layerSigRef.current.set(targetLayerId, nextSig);
       saveUndoSnapshot(targetLayerId, nextSig, lc);
@@ -638,7 +649,7 @@ export const InfiniteCanvas: React.FC = () => {
       for (const layer of layers) {
         const layerStrokes = strokes.filter((st) => (st.layerId ?? fallbackLayerId) === layer.id);
         const clipFrame = layer.frameId ? frameMap.get(layer.frameId) ?? null : null;
-        const fTag = clipFrame ? `|F:${clipFrame.x},${clipFrame.y},${clipFrame.width},${clipFrame.height}` : '';
+        const fTag = clipFrame ? `|F:${clipFrame.x},${clipFrame.y},${clipFrame.width},${clipFrame.height},${clipFrame.rotation ?? 0}` : '';
         const sig = `${layerStrokes.length}:${layerStrokes.length > 0 ? layerStrokes[layerStrokes.length - 1].id : ''}${fTag}`;
 
         // Skip layers that didn't change on Undo/Redo or unrelated Frame edits!
@@ -668,8 +679,17 @@ export const InfiniteCanvas: React.FC = () => {
           lCtx.translate(viewport.x + sized.offsetX, viewport.y + sized.offsetY);
           lCtx.scale(viewport.zoom, viewport.zoom);
           if (clipFrame) {
-            lCtx.beginPath();
-            lCtx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
+            if (clipFrame.rotation) {
+              lCtx.save();
+              lCtx.translate(clipFrame.x + clipFrame.width / 2, clipFrame.y + clipFrame.height / 2);
+              lCtx.rotate((clipFrame.rotation * Math.PI) / 180);
+              lCtx.beginPath();
+              lCtx.rect(-clipFrame.width / 2, -clipFrame.height / 2, clipFrame.width, clipFrame.height);
+              lCtx.restore();
+            } else {
+              lCtx.beginPath();
+              lCtx.rect(clipFrame.x, clipFrame.y, clipFrame.width, clipFrame.height);
+            }
             lCtx.clip();
           }
           for (const stroke of layerStrokes) {
@@ -2404,6 +2424,24 @@ export const InfiniteCanvas: React.FC = () => {
         showToast('Active sketch layer is hidden');
         return;
       }
+      // Ensure layer cache is 100% synced to the current zoomed/panned viewport before Liquify reads pixels!
+      const curVpKey = `${viewport.x.toFixed(2)},${viewport.y.toFixed(2)},${viewport.zoom.toFixed(4)}`;
+      if (isZoomingRef.current || cacheMetaRef.current.vpKey !== curVpKey) {
+        if (zoomAnimRef.current.rafId !== null) {
+          cancelAnimationFrame(zoomAnimRef.current.rafId);
+          zoomAnimRef.current.rafId = null;
+        }
+        if (zoomDebounceRef.current) {
+          clearTimeout(zoomDebounceRef.current);
+          zoomDebounceRef.current = null;
+        }
+        isZoomingRef.current = false;
+        zoomBaseViewportRef.current = null;
+        for (const domC of layerDomRefs.current.values()) {
+          domC.style.transform = '';
+        }
+        redrawStatic();
+      }
       const lc = layerCacheRef.current.get(activeLayerId);
       const lCtx = lc?.getContext('2d', { willReadFrequently: true });
       if (!lc || !lCtx || lc.width === 0 || lc.height === 0) return;
@@ -2532,6 +2570,35 @@ export const InfiniteCanvas: React.FC = () => {
         showToast('Active sketch layer is hidden');
         return;
       }
+
+      // Prompt user gently if they try to draw outside a Frame while a Frame's sketch layer is active
+      const activeStrokeLayer = useCanvasStore.getState().layers.find((l) => l.id === strokeLayerId);
+      const activeClipFrame = activeStrokeLayer?.frameId
+        ? useCanvasStore
+            .getState()
+            .items.find((it) => it.id === activeStrokeLayer.frameId && it.type === 'frame') ?? null
+        : null;
+      if (activeClipFrame && activeClipFrame.type === 'frame') {
+        const cx = activeClipFrame.x + activeClipFrame.width / 2;
+        const cy = activeClipFrame.y + activeClipFrame.height / 2;
+        let dx = world.x - cx;
+        let dy = world.y - cy;
+        if (activeClipFrame.rotation) {
+          const rad = (-activeClipFrame.rotation * Math.PI) / 180;
+          const cos = Math.cos(rad);
+          const sin = Math.sin(rad);
+          const rx = dx * cos - dy * sin;
+          const ry = dx * sin + dy * cos;
+          dx = rx;
+          dy = ry;
+        }
+        const outside =
+          Math.abs(dx) > activeClipFrame.width / 2 || Math.abs(dy) > activeClipFrame.height / 2;
+        if (outside) {
+          showToast(`Selected on "${activeClipFrame.title}" — draw inside the frame or pick a free sketch layer`);
+        }
+      }
+
       e.preventDefault();
       selectItem(null);
       clearLiveCanvas();

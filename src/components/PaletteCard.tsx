@@ -30,6 +30,15 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
   const showToast = useCanvasStore((s) => s.showToast);
 
   const [dragUI, setDragUI] = useState<SwatchDragState | null>(null);
+  const [nudgeKey, setNudgeKey] = useState(0);
+  const prevSwatchCountRef = useRef(item.swatches.length);
+
+  useEffect(() => {
+    if (item.swatches.length !== prevSwatchCountRef.current) {
+      prevSwatchCountRef.current = item.swatches.length;
+      setNudgeKey((k) => k + 1);
+    }
+  }, [item.swatches.length]);
 
   // Staggered cascade animation ONLY for freshly extracted/created palettes
   const isFreshPaletteRef = useRef<boolean | null>(null);
@@ -208,7 +217,13 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
             : undefined
         }
       >
-        <div ref={cardBodyRef} className="w-full h-full flex flex-col overflow-hidden rounded-2xl">
+        <div
+          key={nudgeKey > 0 ? `pal-${nudgeKey}` : 'pal-0'}
+          ref={cardBodyRef}
+          className={`w-full h-full flex flex-col overflow-hidden rounded-2xl transition-all duration-200 ${
+            nudgeKey > 0 ? 'sparkie-palette-nudge' : ''
+          }`}
+        >
           {/* Dedicated Top Drag Handle Bar */}
           <div
             className="h-6 px-3 flex items-center justify-center gap-1 border-b shrink-0 cursor-grab active:cursor-grabbing touch-none"

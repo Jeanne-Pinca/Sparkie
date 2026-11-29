@@ -117,6 +117,7 @@ interface CanvasState {
   past: HistorySnapshot[];
   future: HistorySnapshot[];
   selectedIds: string[];
+  deletingIds: string[];
   tool: ToolType;
   brushColor: string;
   brushSize: number;
@@ -704,6 +705,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   past: [],
   future: [],
   selectedIds: [],
+  deletingIds: [],
   tool: 'select',
   brushColor: '#3D2530',
   brushSize: 5,
@@ -1205,6 +1207,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       past: past.slice(0, -1),
       future: [{ items, strokes, layers, folders }, ...get().future].slice(0, MAX_HISTORY),
       selectedIds: [],
+  deletingIds: [],
     });
     scheduleSave(get);
   },
@@ -1221,6 +1224,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       past: [...get().past, { items, strokes, layers, folders }].slice(-MAX_HISTORY),
       future: future.slice(1),
       selectedIds: [],
+  deletingIds: [],
     });
     scheduleSave(get);
   },
@@ -2132,6 +2136,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       presetId: customSize ? undefined : preset.id,
       collapsed: false,
     };
+    markFreshItem(newItem.id);
     set((s) => ({
       items: [...s.items, newItem],
       selectedIds: [newItem.id],
@@ -2280,23 +2285,36 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   },
 
   deleteItem: (id) => {
+    if (get().deletingIds.includes(id)) return;
     get().pushHistory();
     set((s) => ({
-      items: s.items.filter((item) => item.id !== id),
+      deletingIds: [...s.deletingIds, id],
       selectedIds: s.selectedIds.filter((sid) => sid !== id),
     }));
-    scheduleSave(get);
+    setTimeout(() => {
+      set((s) => ({
+        items: s.items.filter((item) => item.id !== id),
+        deletingIds: s.deletingIds.filter((did) => did !== id),
+      }));
+      scheduleSave(get);
+    }, 170);
   },
 
   deleteSelected: () => {
-    const ids = get().selectedIds;
+    const ids = get().selectedIds.filter((id) => !get().deletingIds.includes(id));
     if (ids.length === 0) return;
     get().pushHistory();
     set((s) => ({
-      items: s.items.filter((item) => !ids.includes(item.id)),
+      deletingIds: [...s.deletingIds, ...ids],
       selectedIds: [],
     }));
-    scheduleSave(get);
+    setTimeout(() => {
+      set((s) => ({
+        items: s.items.filter((item) => !ids.includes(item.id)),
+        deletingIds: s.deletingIds.filter((did) => !ids.includes(did)),
+      }));
+      scheduleSave(get);
+    }, 170);
   },
 
   bringToFront: (id) => {
@@ -2985,6 +3003,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       activeLayerId: 'layer-1',
       selectedLayerKeys: [nodeKey('layer', 'layer-1')],
       selectedIds: [],
+  deletingIds: [],
       viewport: { x: 0, y: 0, zoom: 1 },
     });
     scheduleSave(get);

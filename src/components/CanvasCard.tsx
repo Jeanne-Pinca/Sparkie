@@ -51,6 +51,7 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
   }
 
   const isSelected = selectedIds.includes(item.id);
+  const isDeleting = useCanvasStore((s) => s.deletingIds.includes(item.id));
   const isSingleSelected = isSelected && selectedIds.length === 1;
   const isDrawingTool = tool !== 'select' && tool !== 'hand';
 
@@ -258,11 +259,13 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
       onPointerUp={handleDragEnd}
       onPointerCancel={handleDragEnd}
       className={`canvas-card absolute rounded-2xl select-none touch-none transition-shadow ${
-        isFreshRef.current
-          ? item.type === 'swatch'
-            ? 'sparkie-swatch-pop-out'
-            : 'sparkie-card-pop'
-          : ''
+        isDeleting
+          ? 'sparkie-card-poof'
+          : isFreshRef.current
+            ? item.type === 'swatch'
+              ? 'sparkie-swatch-pop-out'
+              : 'sparkie-card-pop'
+            : ''
       } ${
         isDrawingTool
           ? 'pointer-events-none'
