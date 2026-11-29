@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eraser, Minus, PaintBucket, Plus, SquareDashed, X } from 'lucide-react';
+import { Eraser, Minus, PaintBucket, Plus, SquareDashed, Trash2, X } from 'lucide-react';
 import { useCanvasStore } from '../store/useCanvasStore';
 import { FrameCard } from './FrameCard';
 import { ImageCard } from './ImageCard';
@@ -149,6 +149,7 @@ export const InfiniteCanvas: React.FC = () => {
 
   const setViewport = useCanvasStore((s) => s.setViewport);
   const selectItem = useCanvasStore((s) => s.selectItem);
+  const selectedIds = useCanvasStore((s) => s.selectedIds);
   const setSelectedIds = useCanvasStore((s) => s.setSelectedIds);
   const selectAll = useCanvasStore((s) => s.selectAll);
   const deleteSelected = useCanvasStore((s) => s.deleteSelected);
@@ -1542,7 +1543,13 @@ export const InfiniteCanvas: React.FC = () => {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement;
-      const inInput = target.tagName === 'INPUT' || target.tagName === 'TEXTAREA';
+      const inInput =
+        target.tagName === 'TEXTAREA' ||
+        target.isContentEditable ||
+        (target.tagName === 'INPUT' &&
+          !['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'file'].includes(
+            ((target as HTMLInputElement).type || 'text').toLowerCase()
+          ));
 
       if (e.code === 'Space' && !inInput) {
         e.preventDefault();
@@ -2975,6 +2982,7 @@ export const InfiniteCanvas: React.FC = () => {
             it.x < maxX && it.x + it.width > minX && it.y < maxY && it.y + it.height > minY
         )
         .map((it) => it.id);
+      (document.activeElement as HTMLElement | null)?.blur?.();
       setSelectedIds(hits);
       return;
     }
@@ -4394,6 +4402,38 @@ export const InfiniteCanvas: React.FC = () => {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Multi-Select Floating Bar (Delete All button + selection count when 2+ items selected) */}
+      {tool === 'select' && selectedIds.length > 1 && !transformSession && !cutoutDraft && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          className="fixed top-15 left-1/2 -translate-x-1/2 z-50 glass-panel rounded-2xl px-2.5 py-1.5 flex items-center gap-2 shadow-xl border"
+          style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+        >
+          <span className="text-[11px] font-bold px-1" style={{ color: 'var(--text-main)' }}>
+            {selectedIds.length} items selected
+          </span>
+          <button
+            type="button"
+            onClick={() => deleteSelected()}
+            className="px-2.5 py-1 rounded-lg text-[10px] font-bold text-white flex items-center gap-1 hover:opacity-90"
+            style={{ background: 'var(--accent)' }}
+            title="Delete selected items (Del / Backspace)"
+          >
+            <Trash2 size={11} />
+            <span>Delete</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedIds([])}
+            className="p-1 rounded-lg hover:opacity-75"
+            style={{ color: 'var(--text-muted)' }}
+            title="Clear selection"
+          >
+            <X size={13} />
+          </button>
         </div>
       )}
 

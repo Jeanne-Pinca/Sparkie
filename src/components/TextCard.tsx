@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Bold, ChevronDown, Search } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
-import { useCanvasStore } from '../store/useCanvasStore';
+import { isFreshItem, useCanvasStore } from '../store/useCanvasStore';
 import { listSystemFontsNative } from '../utils/desktop';
 import type { TextItem } from '../types/canvas';
 
@@ -37,12 +37,12 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
   const [systemFonts, setSystemFonts] = useState<string[]>([]);
   const [loadingFonts, setLoadingFonts] = useState(false);
 
-  // Auto-focus newly created empty text items (unless user placed it with stylus while pen-to-type is off)
+  // Auto-focus ONLY freshly created empty text items when single-selected (never steal focus during marquee multi-select!)
   useEffect(() => {
-    if (isSelected && item.content === '') {
+    if (isSelected && selectedIds.length === 1 && item.content === '' && isFreshItem(item.id)) {
       textareaRef.current?.focus();
     }
-  }, [isSelected, item.content]);
+  }, [isSelected, selectedIds.length, item.content, item.id]);
 
   useEffect(() => {
     if (!isSelected) setFontMenuOpen(false);
