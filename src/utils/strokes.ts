@@ -1057,7 +1057,9 @@ export function renderStroke(
     const shape = stroke.dottedShape ?? 'circle';
     const baseR = Math.max(0.5, size * 0.5);
     const dotLen = Math.max(1, stroke.dottedLength ?? 1);
-    const stepDist = Math.max(1.5, size * (stroke.spacing ?? 1.8) + (dotLen - 1) * baseR * 2);
+    const dotBody = baseR * 2 * dotLen;
+    const gapPx = Math.max(2, size) * (stroke.spacing ?? 2.2);
+    const stepDist = Math.max(2.5, dotBody + gapPx);
     const scatter = (stroke.dottedScatter ?? 0) * size * 2.4;
     const sizeJitter = stroke.dottedSizeJitter ?? 0;
     const opJitter = stroke.dottedOpacityJitter ?? 0;

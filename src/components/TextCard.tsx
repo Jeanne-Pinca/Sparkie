@@ -89,7 +89,7 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
           <div
             data-no-drag="true"
             onPointerDown={(e) => e.stopPropagation()}
-            className="absolute -top-9 left-0 flex items-center gap-1 px-1.5 py-1 rounded-xl border shadow-md z-30"
+            className="absolute -top-9 left-0 flex items-center gap-1 px-1.5 py-1 rounded-xl border shadow-md z-50"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             {/* Font Picker Button */}

@@ -1180,9 +1180,9 @@ export const ToolPropertyPanel: React.FC = () => {
                 </div>
                 <input
                   type="range"
-                  min={100}
-                  max={400}
-                  step={10}
+                  min={50}
+                  max={1000}
+                  step={25}
                   value={Math.round(dottedSpacing * 100)}
                   onChange={(e) => setDottedSpacing(Number(e.target.value) / 100)}
                   className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"

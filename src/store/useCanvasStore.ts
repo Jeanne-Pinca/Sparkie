@@ -1566,7 +1566,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   setDottedLength: (dottedLength) =>
     set({ dottedLength: Math.min(4, Math.max(1, dottedLength)) }),
   setDottedSpacing: (dottedSpacing) =>
-    set({ dottedSpacing: Math.min(4, Math.max(1, dottedSpacing)) }),
+    set({ dottedSpacing: Math.min(10, Math.max(0.5, dottedSpacing)) }),
   setDottedScatter: (dottedScatter) =>
     set({ dottedScatter: Math.min(1, Math.max(0, dottedScatter)) }),
   setDottedSizeJitter: (dottedSizeJitter) =>

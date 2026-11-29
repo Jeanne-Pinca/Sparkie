@@ -43,7 +43,7 @@ export const NoteCard: React.FC<{ item: NoteItem }> = ({ item }) => {
         {isSelected && (
           <div
             data-no-drag="true"
-            className="absolute -top-9 left-0 flex items-center gap-1 z-30"
+            className="absolute -top-9 left-0 flex items-center gap-1 z-50"
             onPointerDown={(e) => e.stopPropagation()}
           >
             <button
