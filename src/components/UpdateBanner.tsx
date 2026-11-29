@@ -20,8 +20,11 @@ export const UpdateBanner: React.FC = () => {
     if (!isTauriRuntime()) return;
     let cancelled = false;
 
+    let lastCheckedAt = 0;
+
     const runCheck = async (manual = false) => {
       try {
+        lastCheckedAt = Date.now();
         if (manual) showToast('Checking for Sparkie updates...');
         const { check } = await import('@tauri-apps/plugin-updater');
         const res = await check();
@@ -39,19 +42,33 @@ export const UpdateBanner: React.FC = () => {
       }
     };
 
+    // Auto-check 1.5s after launch, every 30 min while open, and on window focus (10 min throttle)
     const timer = setTimeout(() => {
       void runCheck(false);
-    }, 3500);
+    }, 1500);
+
+    const interval = setInterval(() => {
+      void runCheck(false);
+    }, 30 * 60 * 1000);
+
+    const onFocus = () => {
+      if (Date.now() - lastCheckedAt > 10 * 60 * 1000) {
+        void runCheck(false);
+      }
+    };
 
     const onManualCheck = () => {
       void runCheck(true);
     };
     window.addEventListener('sparkie-check-updates', onManualCheck);
+    window.addEventListener('focus', onFocus);
 
     return () => {
       cancelled = true;
       clearTimeout(timer);
+      clearInterval(interval);
       window.removeEventListener('sparkie-check-updates', onManualCheck);
+      window.removeEventListener('focus', onFocus);
     };
   }, [showToast]);
 

@@ -521,9 +521,9 @@ export const FoldersView: React.FC = () => {
             );
           })}
 
-          {/* Add Decoratable Folder Card */}
+          {/* Add New Board Card */}
           <div
-            onClick={handleCreateFolder}
+            onClick={() => void handleCreateNewBoard()}
             className="rounded-3xl p-3 border border-dashed flex flex-col items-center justify-center gap-2 min-h-[190px] cursor-pointer hover:opacity-85 transition-opacity"
             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
           >
@@ -531,10 +531,10 @@ export const FoldersView: React.FC = () => {
               className="w-10 h-10 rounded-2xl flex items-center justify-center"
               style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
             >
-              <FolderPlus size={18} />
+              <Plus size={18} />
             </div>
-            <span className="text-xs font-semibold">Add Decoratable Folder</span>
-            <span className="text-[10px] opacity-75">Custom cover, pastel tint & sticker</span>
+            <span className="text-xs font-semibold">Add Board</span>
+            <span className="text-[10px] opacity-75">New blank canvas, moodboard or sketchbook</span>
           </div>
         </div>
       </div>
