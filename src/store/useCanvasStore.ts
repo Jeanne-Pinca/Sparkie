@@ -1,4 +1,17 @@
 import { create } from 'zustand';
+
+// Lightweight ephemeral map so newly added board items & docked swatches play GPU pop animations (never on board load)
+const freshItemTimestamps = new Map<string, number>();
+export function markFreshItem(id: string) {
+  freshItemTimestamps.set(id, Date.now());
+}
+export function isFreshItem(id: string): boolean {
+  const ts = freshItemTimestamps.get(id);
+  if (!ts) return false;
+  if (Date.now() - ts < 1400) return true;
+  freshItemTimestamps.delete(id);
+  return false;
+}
 import {
   createBoard,
   deleteBoard,
@@ -143,6 +156,7 @@ interface CanvasState {
   liquifyUsePressure: boolean;
   liquifyPressureCurve: [number, number, number, number];
   dottedShape: DottedShape;
+  dottedLength: number;
   dottedSpacing: number;
   dottedScatter: number;
   dottedSizeJitter: number;
@@ -232,6 +246,7 @@ interface CanvasState {
   toggleLiquifyUsePressure: () => void;
   setLiquifyPressureCurve: (curve: [number, number, number, number]) => void;
   setDottedShape: (shape: DottedShape) => void;
+  setDottedLength: (length: number) => void;
   setDottedSpacing: (spacing: number) => void;
   setDottedScatter: (scatter: number) => void;
   setDottedSizeJitter: (jitter: number) => void;
@@ -738,6 +753,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   liquifyUsePressure: true,
   liquifyPressureCurve: [0.25, 0.35, 0.75, 0.85],
   dottedShape: 'circle',
+  dottedLength: 1,
   dottedSpacing: 1.8,
   dottedScatter: 0,
   dottedSizeJitter: 0,
@@ -1543,6 +1559,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     set((s) => ({ liquifyUsePressure: !s.liquifyUsePressure })),
   setLiquifyPressureCurve: (liquifyPressureCurve) => set({ liquifyPressureCurve }),
   setDottedShape: (dottedShape) => set({ dottedShape }),
+  setDottedLength: (dottedLength) =>
+    set({ dottedLength: Math.min(4, Math.max(1, dottedLength)) }),
   setDottedSpacing: (dottedSpacing) =>
     set({ dottedSpacing: Math.min(4, Math.max(1, dottedSpacing)) }),
   setDottedScatter: (dottedScatter) =>
@@ -1936,6 +1954,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       showDetails: false,
       ...extra,
     };
+    markFreshItem(newItem.id);
     set((s) => ({
       folders: nextFolders,
       items: [...s.items, newItem],
@@ -1969,6 +1988,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       content: '',
       bgColor,
     };
+    markFreshItem(newItem.id);
     set((s) => ({
       folders: nextFolders,
       items: [...s.items, newItem],
@@ -2001,6 +2021,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       color: s0.theme === 'midnight' ? '#F3F3F6' : '#3D2530',
       bold: false,
     };
+    markFreshItem(newItem.id);
     set((s) => ({
       folders: nextFolders,
       items: [...s.items, newItem],
@@ -2035,6 +2056,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         { id: uid(), hex: '#6D9DC5', label: 'Sky' },
       ],
     };
+    markFreshItem(newItem.id);
     set((s) => ({
       folders: nextFolders,
       items: [...s.items, newItem],
@@ -2065,6 +2087,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       title: title || 'Extracted Palette',
       swatches: swatches.map((sw) => ({ id: uid(), hex: sw.hex.toUpperCase(), label: sw.label })),
     };
+    markFreshItem(newItem.id);
     set((s) => ({
       folders: nextFolders,
       items: [...s.items, newItem],
@@ -2139,6 +2162,7 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
       hex: hex.toUpperCase(),
       label: label || hex.toUpperCase(),
     };
+    markFreshItem(newItem.id);
     set((s) => ({
       folders: nextFolders,
       items: [...s.items, newItem],
@@ -2162,10 +2186,9 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     if (!swatch || !palette) return;
 
     state.pushHistory();
-    const nextSwatches = [
-      ...palette.swatches,
-      { id: uid(), hex: swatch.hex, label: swatch.label || 'Color' },
-    ];
+    const dockedSwatch = { id: uid(), hex: swatch.hex, label: swatch.label || 'Color' };
+    markFreshItem(dockedSwatch.id);
+    const nextSwatches = [...palette.swatches, dockedSwatch];
     const nextHeight = Math.max(palette.height, 114 + nextSwatches.length * 46);
 
     set((s) => ({

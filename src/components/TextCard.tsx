@@ -32,6 +32,7 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
 
   const [fontMenuOpen, setFontMenuOpen] = useState(false);
   const [fontSearch, setFontSearch] = useState('');
+  const [visibleFontCount, setVisibleFontCount] = useState(40);
   const [systemFonts, setSystemFonts] = useState<string[]>([]);
   const [loadingFonts, setLoadingFonts] = useState(false);
 
@@ -109,26 +110,33 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
 
               {fontMenuOpen && (
                 <div
-                  className="absolute top-7 left-0 w-52 max-h-64 rounded-2xl border shadow-2xl p-1.5 flex flex-col gap-1 z-50"
+                  onWheel={(e) => e.stopPropagation()}
+                  className="absolute top-7 left-0 w-56 max-h-64 rounded-2xl border shadow-2xl p-1.5 flex flex-col gap-1 z-50"
                   style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
                 >
                   <div
-                    className="flex items-center gap-1 px-2 py-1 rounded-lg border"
+                    className="flex items-center gap-1 px-2 py-1 rounded-lg border shrink-0"
                     style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
                   >
                     <Search size={11} style={{ color: 'var(--text-muted)' }} />
                     <input
                       type="text"
                       value={fontSearch}
-                      onChange={(e) => setFontSearch(e.target.value)}
+                      onChange={(e) => {
+                        setFontSearch(e.target.value);
+                        setVisibleFontCount(40);
+                      }}
                       placeholder="Search PC fonts..."
-                      className="w-full bg-transparent text-[10px] outline-none"
+                      className="w-full bg-transparent text-[11px] outline-none"
                       style={{ color: 'var(--text-main)' }}
                     />
                   </div>
 
-                  <div className="overflow-y-auto flex-1 flex flex-col gap-0.5 pr-0.5">
-                    <div className="text-[9px] font-bold uppercase tracking-wider px-1.5 pt-1 opacity-55">
+                  <div
+                    onWheel={(e) => e.stopPropagation()}
+                    className="overflow-y-auto flex-1 flex flex-col gap-0.5 pr-0.5"
+                  >
+                    <div className="text-[9px] font-bold uppercase tracking-wider px-2 pt-1 pb-0.5 opacity-60">
                       Studio Presets
                     </div>
                     {CURATED_FONTS.map((f) => {
@@ -141,7 +149,7 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
                             updateItem(item.id, { fontFamily: f.family });
                             setFontMenuOpen(false);
                           }}
-                          className="w-full text-left px-2 py-1 rounded-lg text-[11px] truncate hover:bg-black/5 transition-colors"
+                          className="w-full text-left px-2 py-1.5 rounded-lg text-xs leading-snug truncate hover:bg-black/5 transition-colors shrink-0"
                           style={{
                             fontFamily: f.family,
                             background: active ? 'var(--accent-soft)' : undefined,
@@ -153,10 +161,10 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
                       );
                     })}
 
-                    <div className="text-[9px] font-bold uppercase tracking-wider px-1.5 pt-1.5 opacity-55">
+                    <div className="text-[9px] font-bold uppercase tracking-wider px-2 pt-2 pb-0.5 opacity-60">
                       Installed on PC {loadingFonts ? '(loading...)' : `(${filteredSystemFonts.length})`}
                     </div>
-                    {filteredSystemFonts.slice(0, 120).map((fam) => {
+                    {filteredSystemFonts.slice(0, visibleFontCount).map((fam) => {
                       const cssFam = `"${fam}", sans-serif`;
                       const active = item.fontFamily === cssFam;
                       return (
@@ -167,9 +175,8 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
                             updateItem(item.id, { fontFamily: cssFam });
                             setFontMenuOpen(false);
                           }}
-                          className="w-full text-left px-2 py-1 rounded-lg text-[11px] truncate hover:bg-black/5 transition-colors"
+                          className="w-full text-left px-2 py-1.5 rounded-lg text-[11px] leading-snug truncate hover:bg-black/5 transition-colors shrink-0"
                           style={{
-                            fontFamily: cssFam,
                             background: active ? 'var(--accent-soft)' : undefined,
                             color: active ? 'var(--accent)' : 'var(--text-main)',
                           }}
@@ -178,6 +185,16 @@ export const TextCard: React.FC<{ item: TextItem }> = ({ item }) => {
                         </button>
                       );
                     })}
+                    {filteredSystemFonts.length > visibleFontCount && (
+                      <button
+                        type="button"
+                        onClick={() => setVisibleFontCount((c) => c + 60)}
+                        className="w-full py-1.5 mt-0.5 rounded-lg text-[10px] font-semibold hover:opacity-85 shrink-0"
+                        style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                      >
+                        Load more ({filteredSystemFonts.length - visibleFontCount} remaining)
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

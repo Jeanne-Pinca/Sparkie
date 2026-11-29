@@ -1,6 +1,6 @@
 import React, { useRef } from 'react';
 import { RotateCw, Trash2 } from 'lucide-react';
-import { useCanvasStore } from '../store/useCanvasStore';
+import { isFreshItem, useCanvasStore } from '../store/useCanvasStore';
 import type { CanvasItem } from '../types/canvas';
 
 interface CanvasCardProps {
@@ -75,8 +75,7 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
   // Play cute GPU pop-in animation ONLY for freshly added items (never on board reload)
   const isFreshRef = useRef<boolean | null>(null);
   if (isFreshRef.current === null) {
-    const tsMatch = item.id.match(/(\d{13})/);
-    isFreshRef.current = tsMatch ? Math.abs(Date.now() - Number(tsMatch[1])) < 1400 : false;
+    isFreshRef.current = isFreshItem(item.id);
   }
 
   const rotateRef = useRef<{
@@ -259,7 +258,11 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
       onPointerUp={handleDragEnd}
       onPointerCancel={handleDragEnd}
       className={`canvas-card absolute rounded-2xl select-none touch-none transition-shadow ${
-        isFreshRef.current ? 'sparkie-card-pop' : ''
+        isFreshRef.current
+          ? item.type === 'swatch'
+            ? 'sparkie-swatch-pop-out'
+            : 'sparkie-card-pop'
+          : ''
       } ${
         isDrawingTool
           ? 'pointer-events-none'
@@ -318,10 +321,10 @@ export const CanvasCard: React.FC<CanvasCardProps> = ({
 
       {isSingleSelected && tool === 'select' && (
         <>
-          {/* Compact Floating Rotate + Delete Pill tucked cleanly above top-right edge */}
+          {/* Compact Floating Rotate + Delete Pill tucked cleanly below bottom-right (zero collision with top toolbars!) */}
           <div
             data-no-drag="true"
-            className="absolute -top-9 right-0 flex items-center gap-1 px-1 py-0.5 rounded-full border shadow-md z-30"
+            className="absolute -bottom-9 right-0 flex items-center gap-1 px-1 py-0.5 rounded-full border shadow-md z-30"
             style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             <div

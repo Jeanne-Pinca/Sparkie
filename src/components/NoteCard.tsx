@@ -58,7 +58,7 @@ export const NoteCard: React.FC<{ item: NoteItem }> = ({ item }) => {
 
             {colorOpen && (
               <div
-                className="flex items-center gap-1.5 px-2 py-1 rounded-full border shadow-lg"
+                className="absolute top-8 left-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border shadow-xl z-40"
                 style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
               >
                 {NOTE_TINTS.map((t) => {

@@ -2611,6 +2611,7 @@ export const InfiniteCanvas: React.FC = () => {
         followDirection: stSnap.brushFollowDirection,
         spacing: tool === 'dotted' ? stSnap.dottedSpacing : stSnap.brushSpacing,
         dottedShape: tool === 'dotted' ? stSnap.dottedShape : undefined,
+        dottedLength: tool === 'dotted' ? stSnap.dottedLength : undefined,
         dottedScatter: tool === 'dotted' ? stSnap.dottedScatter : undefined,
         dottedSizeJitter: tool === 'dotted' ? stSnap.dottedSizeJitter : undefined,
         dottedOpacityJitter: tool === 'dotted' ? stSnap.dottedOpacityJitter : undefined,

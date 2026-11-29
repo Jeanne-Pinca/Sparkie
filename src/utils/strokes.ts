@@ -1056,7 +1056,8 @@ export function renderStroke(
   } else if (brush === 'dotted') {
     const shape = stroke.dottedShape ?? 'circle';
     const baseR = Math.max(1.4, size * 0.42);
-    const stepDist = Math.max(4, size * (stroke.spacing ?? 1.8));
+    const dotLen = Math.max(1, stroke.dottedLength ?? 1);
+    const stepDist = Math.max(4, size * (stroke.spacing ?? 1.8) + (dotLen - 1) * baseR * 1.4);
     const scatter = (stroke.dottedScatter ?? 0) * size * 2.4;
     const sizeJitter = stroke.dottedSizeJitter ?? 0;
     const opJitter = stroke.dottedOpacityJitter ?? 0;
@@ -1076,7 +1077,7 @@ export function renderStroke(
       return (x >>> 0) / 4294967295;
     };
 
-    const stampDot = (dx: number, dy: number, idx: number) => {
+    const stampDot = (dx: number, dy: number, idx: number, dirAngle: number) => {
       const ang = rand(idx * 3 + 1) * Math.PI * 2;
       const scDist = scatter > 0 ? rand(idx * 3 + 2) * scatter : 0;
       const x = dx + Math.cos(ang) * scDist;
@@ -1085,42 +1086,58 @@ export function renderStroke(
       const r = Math.max(1, baseR * rScale);
       const aScale = opJitter > 0 ? Math.max(0.15, 1 - opJitter * 0.85 * rand(idx * 3 + 4)) : 1;
 
+      ctx.save();
       ctx.globalAlpha = Math.max(0.05, Math.min(1, baseAlpha * aScale));
       ctx.fillStyle = color;
+      ctx.translate(x, y);
+      if (dotLen > 1.02) {
+        ctx.rotate(dirAngle);
+      }
       ctx.beginPath();
       if (shape === 'circle') {
-        ctx.arc(x, y, r, 0, Math.PI * 2);
+        if (dotLen > 1.02) {
+          const halfLen = r * dotLen;
+          ctx.roundRect(-halfLen, -r, halfLen * 2, r * 2, r);
+        } else {
+          ctx.arc(0, 0, r, 0, Math.PI * 2);
+        }
       } else if (shape === 'square') {
-        ctx.rect(x - r, y - r, r * 2, r * 2);
+        const halfLen = r * dotLen;
+        ctx.rect(-halfLen, -r, halfLen * 2, r * 2);
       } else if (shape === 'diamond') {
-        ctx.moveTo(x, y - r * 1.25);
-        ctx.lineTo(x + r * 1.25, y);
-        ctx.lineTo(x, y + r * 1.25);
-        ctx.lineTo(x - r * 1.25, y);
+        const halfLen = r * 1.25 * dotLen;
+        ctx.moveTo(0, -r * 1.25);
+        ctx.lineTo(halfLen, 0);
+        ctx.lineTo(0, r * 1.25);
+        ctx.lineTo(-halfLen, 0);
         ctx.closePath();
       } else if (shape === 'star') {
         for (let k = 0; k < 8; k++) {
           const a = (k * Math.PI) / 4 - Math.PI / 2;
           const rad = k % 2 === 0 ? r * 1.45 : r * 0.52;
-          const px = x + Math.cos(a) * rad;
-          const py = y + Math.sin(a) * rad;
+          const px = Math.cos(a) * rad * (k % 2 === 0 && (k === 2 || k === 6) ? dotLen : 1);
+          const py = Math.sin(a) * rad;
           if (k === 0) ctx.moveTo(px, py);
           else ctx.lineTo(px, py);
         }
         ctx.closePath();
       } else if (shape === 'heart') {
         const s = r * 0.14;
-        ctx.moveTo(x, y + 6 * s);
-        ctx.bezierCurveTo(x - 10 * s, y - 1 * s, x - 9 * s, y - 9 * s, x, y - 3.5 * s);
-        ctx.bezierCurveTo(x + 9 * s, y - 9 * s, x + 10 * s, y - 1 * s, x, y + 6 * s);
+        ctx.scale(dotLen > 1.02 ? Math.min(2, dotLen * 0.85) : 1, 1);
+        ctx.moveTo(0, 6 * s);
+        ctx.bezierCurveTo(-10 * s, -1 * s, -9 * s, -9 * s, 0, -3.5 * s);
+        ctx.bezierCurveTo(9 * s, -9 * s, 10 * s, -1 * s, 0, 6 * s);
         ctx.closePath();
       }
       ctx.fill();
+      ctx.restore();
     };
 
     let dotIndex = 0;
     let accum = 0;
-    stampDot(points[0][0], points[0][1], dotIndex++);
+    const initAngle =
+      points.length > 1 ? Math.atan2(points[1][1] - points[0][1], points[1][0] - points[0][0]) : 0;
+    stampDot(points[0][0], points[0][1], dotIndex++, initAngle);
     for (let i = 1; i < points.length; i++) {
       const x0 = points[i - 1][0];
       const y0 = points[i - 1][1];
@@ -1128,10 +1145,11 @@ export function renderStroke(
       const y1 = points[i][1];
       const segLen = Math.hypot(x1 - x0, y1 - y0);
       if (segLen < 0.01) continue;
+      const segAngle = Math.atan2(y1 - y0, x1 - x0);
       let dist = stepDist - accum;
       while (dist <= segLen) {
         const t = dist / segLen;
-        stampDot(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, dotIndex++);
+        stampDot(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, dotIndex++, segAngle);
         dist += stepDist;
       }
       accum = segLen - (dist - stepDist);

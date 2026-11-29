@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Copy, GripHorizontal, GripVertical, Pipette, Plus, X } from 'lucide-react';
 import { CanvasCard } from './CanvasCard';
-import { useCanvasStore } from '../store/useCanvasStore';
+import { isFreshItem, useCanvasStore } from '../store/useCanvasStore';
 import { getColorName } from '../utils/colorNames';
 import type { ColorSwatch, PaletteItem } from '../types/canvas';
 
@@ -34,8 +34,7 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
   // Staggered cascade animation ONLY for freshly extracted/created palettes
   const isFreshPaletteRef = useRef<boolean | null>(null);
   if (isFreshPaletteRef.current === null) {
-    const tsMatch = item.id.match(/(\d{13})/);
-    isFreshPaletteRef.current = tsMatch ? Math.abs(Date.now() - Number(tsMatch[1])) < 1400 : false;
+    isFreshPaletteRef.current = isFreshItem(item.id);
   }
 
   const isDockTarget = dockTargetPaletteId === item.id;
@@ -269,6 +268,7 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
               ) : (
                 item.swatches.map((sw, idx) => {
                   const isDraggingThis = dragUI?.swatch.id === sw.id;
+                  const isJustDocked = isFreshItem(sw.id);
                   return (
                     <div
                       key={sw.id}
@@ -282,13 +282,18 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
                         startSwatchDrag(e, sw, idx);
                       }}
                       className={`group flex items-center justify-between gap-1.5 p-1.5 rounded-xl border transition-all touch-none cursor-grab active:cursor-grabbing ${
-                        isFreshPaletteRef.current ? 'sparkie-swatch-cascade' : ''
+                        isJustDocked
+                          ? 'sparkie-swatch-dock'
+                          : isFreshPaletteRef.current
+                            ? 'sparkie-swatch-cascade'
+                            : ''
                       }`}
                       style={{
                         borderColor: isDraggingThis ? 'var(--accent)' : 'var(--border-subtle)',
                         background: isDraggingThis ? 'var(--accent-soft)' : 'transparent',
                         opacity: isDraggingThis && dragUI?.poppedOut ? 0.35 : 1,
-                        animationDelay: isFreshPaletteRef.current ? `${idx * 50}ms` : undefined,
+                        animationDelay:
+                          !isJustDocked && isFreshPaletteRef.current ? `${idx * 50}ms` : undefined,
                       }}
                     >
                       <div className="flex items-center gap-1.5 min-w-0 flex-1">

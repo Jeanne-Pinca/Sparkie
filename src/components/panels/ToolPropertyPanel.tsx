@@ -118,6 +118,7 @@ export const ToolPropertyPanel: React.FC = () => {
   const liquifyUsePressure = useCanvasStore((s) => s.liquifyUsePressure);
   const liquifyPressureCurve = useCanvasStore((s) => s.liquifyPressureCurve);
   const dottedShape = useCanvasStore((s) => s.dottedShape);
+  const dottedLength = useCanvasStore((s) => s.dottedLength);
   const dottedSpacing = useCanvasStore((s) => s.dottedSpacing);
   const dottedScatter = useCanvasStore((s) => s.dottedScatter);
   const dottedSizeJitter = useCanvasStore((s) => s.dottedSizeJitter);
@@ -167,6 +168,7 @@ export const ToolPropertyPanel: React.FC = () => {
   const toggleLiquifyUsePressure = useCanvasStore((s) => s.toggleLiquifyUsePressure);
   const setLiquifyPressureCurve = useCanvasStore((s) => s.setLiquifyPressureCurve);
   const setDottedShape = useCanvasStore((s) => s.setDottedShape);
+  const setDottedLength = useCanvasStore((s) => s.setDottedLength);
   const setDottedSpacing = useCanvasStore((s) => s.setDottedSpacing);
   const setDottedScatter = useCanvasStore((s) => s.setDottedScatter);
   const setDottedSizeJitter = useCanvasStore((s) => s.setDottedSizeJitter);
@@ -1153,6 +1155,22 @@ export const ToolPropertyPanel: React.FC = () => {
                     </button>
                   ))}
                 </div>
+              </div>
+
+              <div className="flex flex-col gap-0.5">
+                <div className="flex justify-between text-[10px]">
+                  <span style={{ color: 'var(--text-muted)' }}>Dot Length (Dash)</span>
+                  <span className="font-mono font-semibold">{Math.round(dottedLength * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={100}
+                  max={400}
+                  step={10}
+                  value={Math.round(dottedLength * 100)}
+                  onChange={(e) => setDottedLength(Number(e.target.value) / 100)}
+                  className="w-full accent-[var(--accent)] h-1.5 cursor-pointer"
+                />
               </div>
 
               <div className="flex flex-col gap-0.5">

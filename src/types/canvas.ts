@@ -54,6 +54,7 @@ export interface SparkieBrushPreset {
   endTaper?: number;
   /** Dotted brush shape & scatter parameters */
   dottedShape?: DottedShape;
+  dottedLength?: number;
   dottedScatter?: number;
   dottedSizeJitter?: number;
   dottedOpacityJitter?: number;
@@ -337,6 +338,7 @@ export interface StrokeItem {
   endTaper?: number;
   /** Dotted brush shape & scatter parameters */
   dottedShape?: DottedShape;
+  dottedLength?: number;
   dottedScatter?: number;
   dottedSizeJitter?: number;
   dottedOpacityJitter?: number;
