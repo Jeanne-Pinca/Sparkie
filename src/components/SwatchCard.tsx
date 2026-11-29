@@ -22,28 +22,45 @@ export const SwatchCard: React.FC<{ item: SwatchItem }> = ({ item }) => {
     return allItems.find(
       (it): it is PaletteItem =>
         it.type === 'palette' &&
-        cx >= it.x - 12 &&
-        cx <= it.x + it.width + 12 &&
-        cy >= it.y - 12 &&
-        cy <= it.y + it.height + 12
+        cx >= it.x - 42 &&
+        cx <= it.x + it.width + 42 &&
+        cy >= it.y - 36 &&
+        cy <= it.y + it.height + 36
     );
+  };
+
+  const computeInsertIndex = (palette: PaletteItem, cy: number): number => {
+    const listTop = palette.y + 66;
+    const rowH = 44;
+    const raw = Math.round((cy - listTop) / rowH);
+    return Math.max(0, Math.min(palette.swatches.length, raw));
   };
 
   const handleDragMove = (x: number, y: number) => {
     const hit = findOverlappingPalette(x, y);
-    const current = useCanvasStore.getState().dockTargetPaletteId;
-    const nextId = hit ? hit.id : null;
-    if (current !== nextId) {
-      setDockTargetPaletteId(nextId);
+    if (hit) {
+      const cx = x + item.width / 2;
+      const cy = y + item.height / 2;
+      const idx = computeInsertIndex(hit, cy);
+      setDockTargetPaletteId(hit.id, idx, {
+        paletteId: hit.id,
+        swatchHex: item.hex,
+        worldX: cx,
+        worldY: cy,
+      });
+    } else if (useCanvasStore.getState().dockTargetPaletteId) {
+      setDockTargetPaletteId(null, null, null);
     }
   };
 
   const handleDragEnd = (x: number, y: number) => {
     const hit = findOverlappingPalette(x, y);
     if (hit) {
-      dockSwatchIntoPalette(item.id, hit.id);
+      const cy = y + item.height / 2;
+      const idx = computeInsertIndex(hit, cy);
+      dockSwatchIntoPalette(item.id, hit.id, idx);
     } else {
-      setDockTargetPaletteId(null);
+      setDockTargetPaletteId(null, null, null);
     }
   };
 

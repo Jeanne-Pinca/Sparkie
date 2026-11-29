@@ -194,6 +194,8 @@ interface CanvasState {
   grayscaleMode: boolean;
   alwaysOnTop: boolean;
   dockTargetPaletteId: string | null;
+  dockInsertIndex: number | null;
+  dockPullState: { paletteId: string; swatchHex: string; worldX: number; worldY: number } | null;
   eyedropperTarget: EyedropperTarget | null;
   eyedropperPreviewHex: string | null;
   isLoaded: boolean;
@@ -350,8 +352,12 @@ interface CanvasState {
     customSize?: { width: number; height: number; topLeft?: boolean }
   ) => void;
   addSwatchCard: (hex: string, label: string, x: number, y: number) => void;
-  setDockTargetPaletteId: (id: string | null) => void;
-  dockSwatchIntoPalette: (swatchId: string, paletteId: string) => void;
+  setDockTargetPaletteId: (
+    id: string | null,
+    insertIndex?: number | null,
+    pullState?: { paletteId: string; swatchHex: string; worldX: number; worldY: number } | null
+  ) => void;
+  dockSwatchIntoPalette: (swatchId: string, paletteId: string, insertIndex?: number | null) => void;
   updateItem: (id: string, patch: Partial<CanvasItem>) => void;
   moveItems: (positions: Record<string, { x: number; y: number }>) => void;
   deleteItem: (id: string) => void;
@@ -796,6 +802,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
   grayscaleMode: false,
   alwaysOnTop: false,
   dockTargetPaletteId: null,
+  dockInsertIndex: null,
+  dockPullState: null,
   eyedropperTarget: null,
   eyedropperPreviewHex: null,
   isLoaded: false,
@@ -2185,9 +2193,14 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     scheduleSave(get);
   },
 
-  setDockTargetPaletteId: (dockTargetPaletteId) => set({ dockTargetPaletteId }),
+  setDockTargetPaletteId: (dockTargetPaletteId, insertIndex = null, pullState = null) =>
+    set({
+      dockTargetPaletteId,
+      dockInsertIndex: dockTargetPaletteId ? insertIndex : null,
+      dockPullState: dockTargetPaletteId ? pullState : null,
+    }),
 
-  dockSwatchIntoPalette: (swatchId, paletteId) => {
+  dockSwatchIntoPalette: (swatchId, paletteId, insertIndex = null) => {
     const state = get();
     const swatch = state.items.find(
       (it): it is SwatchItem => it.id === swatchId && it.type === 'swatch'
@@ -2200,7 +2213,12 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
     state.pushHistory();
     const dockedSwatch = { id: uid(), hex: swatch.hex, label: swatch.label || 'Color' };
     markFreshItem(dockedSwatch.id);
-    const nextSwatches = [...palette.swatches, dockedSwatch];
+    const nextSwatches = [...palette.swatches];
+    if (insertIndex !== null && insertIndex >= 0 && insertIndex <= nextSwatches.length) {
+      nextSwatches.splice(insertIndex, 0, dockedSwatch);
+    } else {
+      nextSwatches.push(dockedSwatch);
+    }
     const nextHeight = Math.max(palette.height, 114 + nextSwatches.length * 46);
 
     set((s) => ({
@@ -2213,6 +2231,8 @@ export const useCanvasStore = create<CanvasState>((set, get) => ({
         ),
       selectedIds: [paletteId],
       dockTargetPaletteId: null,
+      dockInsertIndex: null,
+      dockPullState: null,
     }));
     scheduleSave(get);
     get().showToast(`Docked ${swatch.label || swatch.hex} into ${palette.title}`);

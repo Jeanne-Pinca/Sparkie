@@ -15,6 +15,18 @@ export interface LiquifySession {
   dispY: Float32Array;
 }
 
+/** Fast Catmull-Rom cubic kernel (a = -0.5): keeps lineart razor-sharp with zero bilinear muddiness! */
+function cubicWeight(t: number): [number, number, number, number] {
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return [
+    -0.5 * t + t2 - 0.5 * t3,
+    1 - 2.5 * t2 + 1.5 * t3,
+    0.5 * t + 2 * t2 - 1.5 * t3,
+    -0.5 * t2 + 0.5 * t3,
+  ];
+}
+
 export function createLiquifySession(srcImgData: ImageData): LiquifySession {
   const { width, height } = srcImgData;
   const origPixels = new Uint8ClampedArray(srcImgData.data);
@@ -206,25 +218,15 @@ export function stepLiquifySession(
       const y0 = sy | 0;
       const fx = sx - x0;
       const fy = sy - y0;
-      const ifx = 1 - fx;
-      const ify = 1 - fy;
 
-      const pw00 = ifx * ify;
-      const pw10 = fx * ify;
-      const pw01 = ifx * fy;
-      const pw11 = fx * fy;
+      // Fast empty-region skip using 2x2 center check
+      const c00 = (y0 * width + x0) * 4;
+      const ca00 = origPixels[c00 + 3];
+      const ca10 = origPixels[c00 + 4 + 3];
+      const ca01 = origPixels[c00 + width * 4 + 3];
+      const ca11 = origPixels[c00 + width * 4 + 4 + 3];
 
-      const i00 = (y0 * width + x0) * 4;
-      const i10 = i00 + 4;
-      const i01 = i00 + width * 4;
-      const i11 = i01 + 4;
-
-      const a00 = origPixels[i00 + 3];
-      const a10 = origPixels[i10 + 3];
-      const a01 = origPixels[i01 + 3];
-      const a11 = origPixels[i11 + 3];
-
-      if ((a00 | a10 | a01 | a11 | origPixels[dstIdx + 3]) === 0) {
+      if ((ca00 | ca10 | ca01 | ca11 | origPixels[dstIdx + 3]) === 0) {
         out[dstIdx] = 0;
         out[dstIdx + 1] = 0;
         out[dstIdx + 2] = 0;
@@ -232,21 +234,41 @@ export function stepLiquifySession(
         continue;
       }
 
-      // CSP-grade premultiplied-alpha bilinear interpolation:
-      // Prevents transparent (0,0,0,0) neighbors from darkening or muddying soft pink/pastel edges!
-      const wa = a00 * pw00 + a10 * pw10 + a01 * pw01 + a11 * pw11;
+      // 4x4 Catmull-Rom Bicubic interpolation (premultiplied alpha): preserves sharp ink edges!
+      const wx = cubicWeight(fx);
+      const wy = cubicWeight(fy);
+      let accR = 0;
+      let accG = 0;
+      let accB = 0;
+      let accA = 0;
+
+      for (let j = -1; j <= 2; j++) {
+        const syClamped = y0 + j < 0 ? 0 : y0 + j > maxH ? maxH : y0 + j;
+        const rowOff = syClamped * width;
+        const wyj = wy[j + 1];
+        for (let i = -1; i <= 2; i++) {
+          const sxClamped = x0 + i < 0 ? 0 : x0 + i > maxW ? maxW : x0 + i;
+          const pIdx = (rowOff + sxClamped) * 4;
+          const pa = origPixels[pIdx + 3];
+          if (pa === 0) continue;
+          const w = wx[i + 1] * wyj;
+          const aw = pa * w;
+          accA += aw;
+          accR += origPixels[pIdx] * aw;
+          accG += origPixels[pIdx + 1] * aw;
+          accB += origPixels[pIdx + 2] * aw;
+        }
+      }
+
+      const wa = accA < 0 ? 0 : accA > 255 ? 255 : accA;
       let wr = 0;
       let wg = 0;
       let wb = 0;
-      if (wa > 0.001) {
-        const aw00 = a00 * pw00;
-        const aw10 = a10 * pw10;
-        const aw01 = a01 * pw01;
-        const aw11 = a11 * pw11;
-        const invWa = 1 / wa;
-        wr = (origPixels[i00] * aw00 + origPixels[i10] * aw10 + origPixels[i01] * aw01 + origPixels[i11] * aw11) * invWa;
-        wg = (origPixels[i00 + 1] * aw00 + origPixels[i10 + 1] * aw10 + origPixels[i01 + 1] * aw01 + origPixels[i11 + 1] * aw11) * invWa;
-        wb = (origPixels[i00 + 2] * aw00 + origPixels[i10 + 2] * aw10 + origPixels[i01 + 2] * aw01 + origPixels[i11 + 2] * aw11) * invWa;
+      if (wa > 0.5) {
+        const invWa = 1 / accA;
+        wr = Math.max(0, Math.min(255, accR * invWa));
+        wg = Math.max(0, Math.min(255, accG * invWa));
+        wb = Math.max(0, Math.min(255, accB * invWa));
       }
 
       if (isFullOp) {

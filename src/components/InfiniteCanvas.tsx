@@ -3872,6 +3872,7 @@ export const InfiniteCanvas: React.FC = () => {
   return (
     <div
       ref={containerRef}
+      data-sparkie-canvas="true"
       onWheel={handleWheel}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}

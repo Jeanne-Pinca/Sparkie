@@ -16,6 +16,31 @@ interface SwatchDragState {
 
 const POP_OUT_THRESHOLD_PX = 24;
 
+/** Builds a cute stretchy metaball/taffy SVG path between anchor A (palette edge) and B (swatch) */
+function buildGooeyBridgePath(ax: number, ay: number, bx: number, by: number, maxStretch = 165): string | null {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const dist = Math.hypot(dx, dy);
+  if (dist < 6 || dist > maxStretch) return null;
+  const nx = -dy / dist;
+  const ny = dx / dist;
+  const stretch = Math.min(1, dist / maxStretch);
+  const rA = 18 * (1 - stretch * 0.35);
+  const rB = 14 * (1 - stretch * 0.35);
+  const mx = (ax + bx) * 0.5;
+  const my = (ay + by) * 0.5;
+  const pinch = Math.max(2.2, 11 * (1 - stretch * 0.82));
+
+  const a1x = ax + nx * rA, a1y = ay + ny * rA;
+  const a2x = ax - nx * rA, a2y = ay - ny * rA;
+  const b1x = bx + nx * rB, b1y = by + ny * rB;
+  const b2x = bx - nx * rB, b2y = by - ny * rB;
+  const m1x = mx + nx * pinch, m1y = my + ny * pinch;
+  const m2x = mx - nx * pinch, m2y = my - ny * pinch;
+
+  return `M ${a1x} ${a1y} Q ${m1x} ${m1y} ${b1x} ${b1y} L ${b2x} ${b2y} Q ${m2x} ${m2y} ${a2x} ${a2y} Z`;
+}
+
 export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
   const cardBodyRef = useRef<HTMLDivElement>(null);
   const rowRefs = useRef<(HTMLDivElement | null)[]>([]);
@@ -23,6 +48,8 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
   const historyPushedRef = useRef(false);
 
   const dockTargetPaletteId = useCanvasStore((s) => s.dockTargetPaletteId);
+  const dockInsertIndex = useCanvasStore((s) => s.dockInsertIndex);
+  const dockPullState = useCanvasStore((s) => s.dockPullState);
   const updateItem = useCanvasStore((s) => s.updateItem);
   const addSwatchCard = useCanvasStore((s) => s.addSwatchCard);
   const pushHistory = useCanvasStore((s) => s.pushHistory);
@@ -163,8 +190,11 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
       if (current.poppedOut) {
         const state = useCanvasStore.getState();
         const vp = state.viewport;
-        const wx = (e.clientX - vp.x) / vp.zoom - 63;
-        const wy = (e.clientY - 48 - vp.y) / vp.zoom - 82;
+        const stageRect = document
+          .querySelector('[data-sparkie-canvas="true"]')
+          ?.getBoundingClientRect();
+        const wx = (e.clientX - (stageRect?.left ?? 0) - vp.x) / vp.zoom - 63;
+        const wy = (e.clientY - (stageRect?.top ?? 48) - vp.y) / vp.zoom - 82;
 
         const latestPalette = state.items.find(
           (it): it is PaletteItem => it.id === item.id && it.type === 'palette'
@@ -284,33 +314,45 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
                 item.swatches.map((sw, idx) => {
                   const isDraggingThis = dragUI?.swatch.id === sw.id;
                   const isJustDocked = isFreshItem(sw.id);
+                  const showDropBefore = isDockTarget && dockInsertIndex === idx;
+                  const showDropAfterLast =
+                    isDockTarget &&
+                    idx === item.swatches.length - 1 &&
+                    (dockInsertIndex === null || dockInsertIndex >= item.swatches.length);
                   return (
-                    <div
-                      key={sw.id}
-                      ref={(el) => {
-                        rowRefs.current[idx] = el;
-                      }}
-                      data-no-drag="true"
-                      onPointerDown={(e) => {
-                        const t = e.target as HTMLElement;
-                        if (t.closest('button, input, label')) return;
-                        startSwatchDrag(e, sw, idx);
-                      }}
-                      className={`group flex items-center justify-between gap-1.5 p-1.5 rounded-xl border transition-all touch-none cursor-grab active:cursor-grabbing ${
-                        isJustDocked
-                          ? 'sparkie-swatch-dock'
-                          : isFreshPaletteRef.current
-                            ? 'sparkie-swatch-cascade'
-                            : ''
-                      }`}
-                      style={{
-                        borderColor: isDraggingThis ? 'var(--accent)' : 'var(--border-subtle)',
-                        background: isDraggingThis ? 'var(--accent-soft)' : 'transparent',
-                        opacity: isDraggingThis && dragUI?.poppedOut ? 0.35 : 1,
-                        animationDelay:
-                          !isJustDocked && isFreshPaletteRef.current ? `${idx * 50}ms` : undefined,
-                      }}
-                    >
+                    <React.Fragment key={sw.id}>
+                      {showDropBefore && (
+                        <div className="flex items-center gap-1 py-0.5 px-1 animate-pulse">
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dockPullState?.swatchHex || 'var(--accent)' }} />
+                          <div className="h-1 flex-1 rounded-full" style={{ background: 'var(--accent)' }} />
+                          <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dockPullState?.swatchHex || 'var(--accent)' }} />
+                        </div>
+                      )}
+                      <div
+                        ref={(el) => {
+                          rowRefs.current[idx] = el;
+                        }}
+                        data-no-drag="true"
+                        onPointerDown={(e) => {
+                          const t = e.target as HTMLElement;
+                          if (t.closest('button, input, label')) return;
+                          startSwatchDrag(e, sw, idx);
+                        }}
+                        className={`group flex items-center justify-between gap-1.5 p-1.5 rounded-xl border transition-all touch-none cursor-grab active:cursor-grabbing ${
+                          isJustDocked
+                            ? 'sparkie-swatch-dock'
+                            : isFreshPaletteRef.current
+                              ? 'sparkie-swatch-cascade'
+                              : ''
+                        }`}
+                        style={{
+                          borderColor: isDraggingThis ? 'var(--accent)' : 'var(--border-subtle)',
+                          background: isDraggingThis ? 'var(--accent-soft)' : 'transparent',
+                          opacity: isDraggingThis && dragUI?.poppedOut ? 0.35 : 1,
+                          animationDelay:
+                            !isJustDocked && isFreshPaletteRef.current ? `${idx * 50}ms` : undefined,
+                        }}
+                      >
                       <div className="flex items-center gap-1.5 min-w-0 flex-1">
                         {/* Reorder / Pop-Out Grip */}
                         <div
@@ -369,6 +411,14 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
                         <X size={12} />
                       </button>
                     </div>
+                    {showDropAfterLast && (
+                      <div className="flex items-center gap-1 py-0.5 px-1 animate-pulse">
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dockPullState?.swatchHex || 'var(--accent)' }} />
+                        <div className="h-1 flex-1 rounded-full" style={{ background: 'var(--accent)' }} />
+                        <span className="w-2 h-2 rounded-full shrink-0" style={{ background: dockPullState?.swatchHex || 'var(--accent)' }} />
+                      </div>
+                    )}
+                    </React.Fragment>
                   );
                 })
               )}
@@ -377,28 +427,58 @@ export const PaletteCard: React.FC<{ item: PaletteItem }> = ({ item }) => {
         </div>
       </CanvasCard>
 
-      {/* Floating Pantone Ghost Preview when dragged past the pop-out threshold */}
+      {/* Cute Gooey Blob Pull-In Bridge when dragging an external SwatchCard into this Palette */}
+      {isDockTarget && dockPullState && dockPullState.paletteId === item.id && (() => {
+        const localX = dockPullState.worldX - item.x;
+        const localY = dockPullState.worldY - item.y;
+        const edgeX = Math.max(0, Math.min(item.width, localX));
+        const edgeY = Math.max(0, Math.min(item.height, localY));
+        const d = buildGooeyBridgePath(edgeX, edgeY, localX, localY, 150);
+        if (!d) return null;
+        return (
+          <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-40">
+            <path d={d} fill={dockPullState.swatchHex} fillOpacity={0.85} stroke="#FFFFFF" strokeWidth={1.5} />
+          </svg>
+        );
+      })()}
+
+      {/* Cute Gooey Blob Pull-Out Bridge + Floating Pantone Ghost when pulling swatch out */}
       {dragUI?.poppedOut &&
         createPortal(
-          <div
-            className="fixed z-50 pointer-events-none w-24 h-32 rounded-2xl overflow-hidden shadow-2xl border flex flex-col"
-            style={{
-              left: dragUI.clientX - 48,
-              top: dragUI.clientY - 64,
-              background: 'var(--bg-surface)',
-              borderColor: 'var(--accent)',
-            }}
-          >
-            <div className="flex-1 w-full" style={{ background: dragUI.swatch.hex }} />
-            <div className="px-2 py-1.5 leading-tight">
-              <div className="text-[10px] font-mono font-bold" style={{ color: 'var(--text-main)' }}>
-                {dragUI.swatch.hex}
-              </div>
-              <div className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }}>
-                {dragUI.swatch.label}
+          <>
+            {(() => {
+              const rect = cardBodyRef.current?.getBoundingClientRect();
+              if (!rect) return null;
+              const edgeX = Math.max(rect.left, Math.min(rect.right, dragUI.clientX));
+              const edgeY = Math.max(rect.top, Math.min(rect.bottom, dragUI.clientY));
+              const d = buildGooeyBridgePath(edgeX, edgeY, dragUI.clientX, dragUI.clientY, 165);
+              if (!d) return null;
+              return (
+                <svg className="fixed inset-0 w-screen h-screen pointer-events-none z-40">
+                  <path d={d} fill={dragUI.swatch.hex} fillOpacity={0.9} stroke="#FFFFFF" strokeWidth={1.5} />
+                </svg>
+              );
+            })()}
+            <div
+              className="fixed z-50 pointer-events-none w-24 h-32 rounded-2xl overflow-hidden shadow-2xl border flex flex-col"
+              style={{
+                left: dragUI.clientX - 48,
+                top: dragUI.clientY - 64,
+                background: 'var(--bg-surface)',
+                borderColor: 'var(--accent)',
+              }}
+            >
+              <div className="flex-1 w-full" style={{ background: dragUI.swatch.hex }} />
+              <div className="px-2 py-1.5 leading-tight">
+                <div className="text-[10px] font-mono font-bold" style={{ color: 'var(--text-main)' }}>
+                  {dragUI.swatch.hex}
+                </div>
+                <div className="text-[9px] truncate" style={{ color: 'var(--text-muted)' }}>
+                  {dragUI.swatch.label}
+                </div>
               </div>
             </div>
-          </div>,
+          </>,
           document.body
         )}
     </>
