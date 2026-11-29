@@ -230,6 +230,7 @@ export const InfiniteCanvas: React.FC = () => {
   const altHoldTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [selectionListOpen, setSelectionListOpen] = useState(false);
+  const [hoveredPreviewItemId, setHoveredPreviewItemId] = useState<string | null>(null);
   const [hoveredPreviewStrokeId, setHoveredPreviewStrokeId] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{
     startX: number;
@@ -4205,6 +4206,35 @@ export const InfiniteCanvas: React.FC = () => {
           }}
         />
 
+        {/* Live Canvas Highlight Halo when hovering a Board Item in the Selection Preview Popover */}
+        {tool === 'select' && hoveredPreviewItemId && (() => {
+          const hIt = items.find((it) => it.id === hoveredPreviewItemId);
+          if (!hIt) return null;
+          return (
+            <div
+              className="absolute inset-0 origin-top-left pointer-events-none"
+              style={{
+                zIndex: 913,
+                transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})`,
+              }}
+            >
+              <div
+                className="absolute rounded-2xl pointer-events-none transition-all"
+                style={{
+                  left: hIt.x - 4,
+                  top: hIt.y - 4,
+                  width: hIt.width + 8,
+                  height: hIt.height + 8,
+                  transform: hIt.rotation ? `rotate(${hIt.rotation}deg)` : undefined,
+                  border: `${2.5 / viewport.zoom}px solid #FF5C93`,
+                  background: 'rgba(255, 92, 147, 0.14)',
+                  boxShadow: `0 0 0 ${4 / viewport.zoom}px rgba(255, 92, 147, 0.25)`,
+                }}
+              />
+            </div>
+          );
+        })()}
+
         {/* Selected Strokes Bounding Box Overlay (drag to move selected strokes losslessly!) */}
         {tool === 'select' && selectedStrokeIds.length > 0 && (() => {
           const selSet = new Set(selectedStrokeIds);
@@ -4716,8 +4746,13 @@ export const InfiniteCanvas: React.FC = () => {
                       {selItems.map((it) => (
                         <div
                           key={it.id}
-                          className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl border"
-                          style={{ background: 'var(--bg-canvas)', borderColor: 'var(--border-subtle)' }}
+                          onMouseEnter={() => setHoveredPreviewItemId(it.id)}
+                          onMouseLeave={() => setHoveredPreviewItemId(null)}
+                          className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-xl border transition-colors"
+                          style={{
+                            background: hoveredPreviewItemId === it.id ? 'var(--accent-soft)' : 'var(--bg-canvas)',
+                            borderColor: hoveredPreviewItemId === it.id ? 'var(--accent)' : 'var(--border-subtle)',
+                          }}
                         >
                           <div className="flex items-center gap-2 min-w-0 flex-1">
                             {/* Visual Thumbnail Preview */}
